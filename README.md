@@ -42,6 +42,19 @@ go build -ldflags="-s -w" -o bin\mcpstdio.exe .\cmd\mcpstdio
 
 ## 启动 operator
 
+### ngrok 固定域名
+
+在 PowerShell 中运行（`ngrok.exe` 需在 `PATH` 中，并已配置账号）：
+
+```powershell
+.\run-server-ngrok.bat
+```
+
+脚本会打开一个独立窗口，启动 `server.exe`，等它监听 `8444` 后再启动 ngrok。窗口会显示运行日志，在窗口内按 `Ctrl+C` 停止两者。
+客户机 `config.json` 的 `server_url` 填 `wss://lilac-shining-stank.ngrok-free.dev/ws`。
+
+### Cloudflare Tunnel
+
 两个独立终端，分别跑：
 
 **终端 1 — server.exe**
@@ -251,6 +264,14 @@ go vet ./...
   重编一次。
 - **helper 连不上**：cloudflared 没起 / `server_url` 路径没带 `/ws` /
   证书 `insecure_skip_verify` 没开。
+- **`panic: concurrent write to websocket connection`（2026-11-09 核对）**：旧 helper 的心跳
+  `WriteMessage(PingMessage)` 会与命令回包、工具列表等发送并发写同一连接，触发 gorilla/websocket
+  的并发写入检查并使 helper 退出。数据库显示 connected 只说明连接器初始化成功，不排除此通信缺陷。
+  源码已在 `8d8c61b`（2026-10-29）用统一 `writeMu` 保护全部应用写入及 SetWriteDeadline；
+  客户堆栈仍是修复前 heartbeat 直接写入的路径，本机 staging 当时仍为 10 月 28 日构建，需重新构建同步。
+  **helper 的启动版本号一直为 0.1.0，不能据此判断是否包含修复**。交付前核对
+  `go version -m bin/helper.exe` 的构建信息及 staging SHA256，由 Liang 本人替换客户机 exe 并重启，
+  再做只读连通性验收。本次本地并发回归 20 次及全量测试通过；客户机更新后验证仍需另行完成。
 - **GOPROXY 被墙**：`go env -w GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct`。
 
 ## ERP 表单源码读取（form_content）

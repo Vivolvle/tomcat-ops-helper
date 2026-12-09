@@ -18,3 +18,9 @@
 - 问题: 大文件 29MB 上传出现空响应；并发 1MB 分片返回 502/404，单次分片上传有 result=null 且目标仅零字节 .tmp；单个 1MB jar 可完成。无法确认完整部署包传输成功。
 - 期望: 上传应返回明确成功及远端校验结果，超时或失败给出错误。
 
+## [2026-11-09 10:55:35]
+- 来源: 南通库存只读核验
+- 工具: http_call
+- 问题: 调用客户机 route debug stocknum 的较大响应时，多次出现 helper disconnected before result；之后 nantong client_id 显示 unknown，而用户观察客户 helper-client 进程仍在运行。请检查连接重注册、心跳及大响应处理。
+- 期望: 客户进程仍运行时连接应自动恢复，或明确暴露掉线原因并可重新注册。
+
