@@ -191,6 +191,9 @@ func (r *Registry) Dispatch(ctx context.Context, name string, params json.RawMes
 		return r.cancelUpload(params)
 	case "validate_config":
 		return r.validateConfig(ctx)
+	case "reconnect_helper":
+		// The WebSocket read loop disconnects only after sending this result.
+		return mustMarshal(map[string]any{"reconnect_accepted": true, "next": "wait for the same client_id and call validate_config"}), nil
 	case "reload_config":
 		return r.reloadConfig(ctx)
 	case "upload_guide":

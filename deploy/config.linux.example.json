@@ -1,0 +1,14 @@
+{
+  "server_url": "wss://ops.example.com/ws",
+  "token": "REPLACE_WITH_LONG_RANDOM_STRING",
+  "client_id": "tomcat-linux-01",
+  "tomcat_home": "/opt/tomcat",
+  "jdk_home": "/opt/jdk-17",
+  "log_dir": "/opt/tomcat/logs",
+  "allowed_dirs": ["/opt/tomcat", "/opt/deploy"],
+  "service_name": "tomcat.service",
+  "command_timeout": 60,
+  "heartbeat_interval": 30,
+  "heartbeat_timeout": 90,
+  "log_file": "helper.log"
+}

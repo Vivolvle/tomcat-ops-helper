@@ -695,6 +695,10 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer fileHdr.Close()
+	if fileHeader.Size == 0 {
+		http.Error(w, "empty upload", http.StatusBadRequest)
+		return
+	}
 
 	// Resolve client (single helper auto-pick).
 	r.mu.Lock()
@@ -777,11 +781,10 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		n, readErr := io.ReadFull(fileHdr, buf)
-		isLast := readErr == io.EOF || readErr == io.ErrUnexpectedEOF
-		if n == 0 {
-			break
-		}
-		if readErr != nil && !isLast {
+		// ReadFull returns nil on a full final chunk. Mark it before sending
+		// so the helper verifies and renames its temporary file.
+		isLast := offset+int64(n) == totalBytes
+		if readErr != nil && !(isLast && readErr == io.ErrUnexpectedEOF) {
 			http.Error(w, "read upload: "+readErr.Error(), http.StatusBadRequest)
 			return
 		}
@@ -847,6 +850,10 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			if isLast {
+				if len(res.Data) == 0 || string(res.Data) == "null" {
+					http.Error(w, "upload missing final helper result; verify destination before retrying", http.StatusBadGateway)
+					return
+				}
 				final = res
 			}
 		case <-timer.C:

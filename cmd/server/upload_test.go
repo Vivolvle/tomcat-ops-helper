@@ -27,6 +27,11 @@ import (
 // into the original bytes, plus that the HTTP response surfaces the
 // final Result.
 func TestUploadEndToEnd(t *testing.T) {
+	t.Run("partial last chunk", func(t *testing.T) { testUpload(t, uploadChunkSize+1) })
+	t.Run("full last chunk", func(t *testing.T) { testUpload(t, 16*uploadChunkSize) })
+}
+
+func testUpload(t *testing.T, size int) {
 	relay := newTestRelay(t)
 
 	var (
@@ -114,9 +119,7 @@ func TestUploadEndToEnd(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// Build a payload large enough to force multiple chunks at the
-	// 64 KB chunk size (3 chunks of ~70 KB each → 3 Commands).
-	body := bytes.Repeat([]byte("XYZ"), 70*1024/3+1)
+	body := bytes.Repeat([]byte("XYZ"), size/3+1)[:size]
 	wantSHA := sha256Hex(body)
 
 	var form bytes.Buffer
@@ -203,11 +206,15 @@ func TestUploadEndToEnd(t *testing.T) {
 
 	// Response should reference the path and bytes.
 	var respJSON struct {
-		Path  string `json:"path"`
-		Bytes int64  `json:"bytes"`
+		Result json.RawMessage `json:"result"`
+		Path   string          `json:"path"`
+		Bytes  int64           `json:"bytes"`
 	}
 	if err := json.Unmarshal(respBody, &respJSON); err != nil {
 		t.Fatalf("decode response: %v", err)
+	}
+	if !bytes.Equal(respJSON.Result, finalData) {
+		t.Fatalf("missing final helper response: %s", respJSON.Result)
 	}
 	if !strings.HasSuffix(respJSON.Path, "app.jar") {
 		t.Fatalf("path = %q", respJSON.Path)

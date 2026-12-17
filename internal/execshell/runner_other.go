@@ -2,7 +2,10 @@
 
 package execshell
 
-import "os/exec"
+import (
+	"os/exec"
+	"time"
+)
 
 // configureCmdLine is a no-op outside Windows; Go's own argument
 // escaping is correct for sh -c.

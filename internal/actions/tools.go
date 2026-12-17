@@ -1,6 +1,9 @@
 package actions
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"runtime"
+)
 
 // Tool describes an action's MCP-style metadata: its name, what it does, and
 // the JSON Schema describing its input parameters. The Server exposes this
@@ -21,6 +24,19 @@ type Tool struct {
 // anything beyond flat objects.
 func (r *Registry) Tools() []Tool {
 	core := coreTools()
+	if runtime.GOOS == "linux" {
+		for i := range core {
+			t := &core[i]
+			switch t.Name {
+			case "regen_service":
+				t.Description = "Generate bin/service.sh for script-managed Tomcat. Does not install a systemd unit."
+			case "stop_service", "start_service", "restart":
+				t.Description = "Control Linux Tomcat via systemd service_name or Tomcat bin scripts when empty. Poll task_status if task_id returned."
+			case "deploy":
+				t.Description = "Stop Linux Tomcat, optionally replace the jar, then start and check state. Poll task_status for asynchronous results."
+			}
+		}
+	}
 	if r.dbops["erp_db_operator"] != nil {
 		core = append(core, formContentTool)
 	}
@@ -136,6 +152,11 @@ func coreTools() []Tool {
 		{
 			Name:        "validate_config",
 			Description: "Return what helper actually loaded: tomcat_home / jdk_home / log_dir existence, every allowed_dirs entry with existence check, and a per-connector health snapshot (Open / Driver / Host / Port / Database / LatencyMs / LastError). Connectors that were never wired in (esb / erp blocks missing from config.json) are omitted. Passwords are never returned. Use after editing config.json (and reload_config or a helper restart) to confirm changes took effect.",
+			InputSchema: emptyObjectSchema,
+		},
+		{
+			Name:        "reconnect_helper",
+			Description: "Reconnect only this helper WebSocket using the startup server, token and client_id. Does not reload config, restart the process or touch Tomcat. Call reload_config first for DB/path edits. Run alone; acknowledgement means accepted. Wait for the same client_id to return, then call validate_config.",
 			InputSchema: emptyObjectSchema,
 		},
 		{

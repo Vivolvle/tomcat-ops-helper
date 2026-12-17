@@ -1,6 +1,34 @@
 # tomcat-ops-helper
 
-一个跨公网远程运维 Windows Tomcat 客户机的小工具集。
+通过反向连接远程运维 Windows 和 Linux 上的 Tomcat。
+
+## 双平台交付
+
+在 Windows 项目根目录执行 `build.bat`。脚本构建 Windows 客户端、GUI 和服务端，运行 Windows 测试，再交叉编译静态 Linux 客户端。打包需要 Windows 自带的 tar.exe 和 PowerShell。成功后自动同步并逐文件核对 SHA-256。
+
+| 目标 | 日常复制目录 | 模板包（dist 和 D:\tools 各一份） |
+|---|---|---|
+| Windows x64 | `D:\tools\helper-client` | `helper-windows-amd64.zip` |
+| Linux x86_64 | `D:\tools\helper-client-linux` | `helper-linux-amd64.tar.gz` |
+
+复制目录已有的 config.json 会保留。压缩包仅使用仓库模板，不包含本机凭证或日志。旧版 Windows Server 2012 R2 目录独立维护。客户机上的 helper 由运维人员手工复制和重启。
+
+### Linux 首次运行
+
+1. 用 `uname -m` 确认 x86_64。上传到独立目录，运行 `tar -xzf helper-linux-amd64.tar.gz`，也可以直接复制上表中的目录。
+2. 编辑 `config.json`，设置实际的 `server_url`、`token`、唯一的 `client_id`、Tomcat、JDK、日志路径及允许操作的目录。按需参考 config.example.json 增加数据库配置。用 `chmod 600 config.json` 限制读取权限。
+3. systemd 管理的实例填写实际 `service_name`（如 `tomcat.service`），确认当前账号可用 systemctl 非交互启停该服务。脚本管理的实例填空字符串，使用 `bin/startup.sh` 和 `bin/shutdown.sh`，确保启动环境已配置 JAVA_HOME，且 tomcat_home 对应 JVM 的 catalina.base。账号须能通过 ps 看到该实例完整命令行。端口查询需要 ss 或 netstat。
+4. 执行 `sh start.sh` 前台启动，脚本自动补充 helper 执行权限。如需断开终端后继续运行，可执行 `nohup sh start.sh >console.log 2>&1 </dev/null &`。通过 Server 回查 `status`、`validate_config` 和 `list_logs`。服务状态仅代表进程或单元状态，部署后还要验证业务接口。
+
+Linux 专项测试可在 Linux 环境用 `go test ./internal/actions -run TestLinuxService` 运行。Windows 构建不会自动启动 WSL。
+
+## 通过 Codex 重新连接 helper
+
+可以直接说「让当前 helper 断开并重新连接，回来后检查配置」。对应工具是 `reconnect_helper`，无参数。它只断开当前 WebSocket，helper 进程和 Tomcat 继续运行。不要调用 `restart`，那个工具会重启 Tomcat。
+
+修改数据库、Tomcat 路径或日志目录后，先调用 `reload_config`，再用 `validate_config` 核对目录和数据库连接状态。通常这两步就够了。需要刷新连接时，等其他命令执行完再单独调用 `reconnect_helper`。收到 `reconnect_accepted` 仅表示已受理，等同一 client_id 重新上线后再调用 `validate_config` 确认。首次重连立即发起，网络异常时按原间隔重试。
+
+重连使用启动时的地址、Token、client_id 和心跳参数。更换这些参数或升级二进制仍需手工重启 helper。
 
 ## 架构
 

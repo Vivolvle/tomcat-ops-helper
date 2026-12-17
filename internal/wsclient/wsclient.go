@@ -165,15 +165,10 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 		return nil
 	})
 
-	// Force ReadMessage to return immediately when ctx is cancelled. Without
-	// this, server-side WebSocket pings reset the read deadline on every
-	// pong, so Ctrl+C would have to wait the full HeartbeatTimeout (90s)
-	// before the read loop noticed. Setting the deadline to now causes
-	// ReadMessage to return "i/o timeout" within microseconds.
-	go func() {
-		<-ctx.Done()
-		_ = conn.SetReadDeadline(time.Now())
-	}()
+	// Release the cancellation hook on every reconnect, not just on process exit.
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
+	var inFlight atomic.Int32
 
 	pingStop := make(chan struct{})
 	pingDone := make(chan struct{})
@@ -209,7 +204,31 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 				c.opts.Logger.Printf("wsclient: bad command: %v", err)
 				continue
 			}
-			go c.dispatchAndReply(ctx, conn, cmd)
+			if cmd.Action == "reconnect_helper" {
+				// Serialize the acknowledgement with this session's read loop. Never
+				// close a later connection or discard another command's pending reply.
+				if inFlight.Load() != 0 {
+					busy := protocol.Result{ID: cmd.ID, Error: "helper busy; retry reconnect_helper when other commands finish"}
+					if err := c.writeJSON(conn, busy.ToEnvelope()); err != nil {
+						return err
+					}
+					continue
+				}
+				res := c.opts.Handler(ctx, cmd)
+				if err := c.writeJSON(conn, res.ToEnvelope()); err != nil {
+					return err
+				}
+				if res.Success {
+					_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "reconnect requested"), time.Now().Add(c.opts.WriteTimeout))
+					return nil
+				}
+				continue
+			}
+			inFlight.Add(1)
+			go func(cmd protocol.Command) {
+				defer inFlight.Add(-1)
+				c.dispatchAndReply(ctx, conn, cmd)
+			}(cmd)
 		default:
 			c.opts.Logger.Printf("wsclient: ignoring message type %q", env.Type)
 		}

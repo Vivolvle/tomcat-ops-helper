@@ -46,6 +46,7 @@ desktop.ini
 # helper-client-2012r2) and carry real tokens — never commit them.
 # out/ stays ignored as a safety net for older workflows.
 out/
+dist/
 
 # Operator-local MCP wiring (points at a specific helper client_id)
 .mcp.json

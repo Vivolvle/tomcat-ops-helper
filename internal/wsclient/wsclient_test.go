@@ -341,3 +341,65 @@ func TestRun_CtxCancel_UnblocksReadLoop(t *testing.T) {
 		t.Fatal("Run did not return within 3s after ctx cancel — deadlock")
 	}
 }
+
+func TestReconnectAcknowledgesBeforeNewSession(t *testing.T) {
+	peers := make(chan *websocket.Conn, 2)
+	upgrader := websocket.Upgrader{}
+	srv, wsURL := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err == nil {
+			peers <- conn
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, err := New(Options{URL: wsURL, Token: "test-token", ReconnectInterval: time.Hour,
+		Hello:       func() protocol.Hello { return protocol.Hello{ClientID: "same-id"} },
+		PostConnect: func(w interface{ WriteJSON(any) error }) error { return w.WriteJSON(protocol.ToolList{}.ToEnvelope()) },
+		Handler: func(ctx context.Context, cmd protocol.Command) protocol.Result {
+			return protocol.Result{ID: cmd.ID, Success: true}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go client.Run(ctx)
+	for _, action := range []string{"reconnect_helper", "status"} {
+		var peer *websocket.Conn
+		select {
+		case peer = <-peers:
+		case <-time.After(4 * time.Second):
+			t.Fatal("no connection for", action)
+		}
+		defer peer.Close()
+		_ = peer.SetReadDeadline(time.Now().Add(4 * time.Second))
+		var env protocol.Envelope
+		if err := peer.ReadJSON(&env); err != nil {
+			t.Fatal(err)
+		}
+		hello, err := protocol.HelloFromEnvelope(&env)
+		if err != nil || hello.ClientID != "same-id" {
+			t.Fatal(hello, err)
+		}
+		if err := peer.ReadJSON(&env); err != nil || env.Type != protocol.TypeToolList {
+			t.Fatal("missing tools", err)
+		}
+		cmd := protocol.Command{ID: action, Action: action}
+		if err := peer.WriteJSON(cmd.ToEnvelope()); err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.ReadJSON(&env); err != nil {
+			t.Fatal(err)
+		}
+		result, err := protocol.ResultFromEnvelope(&env)
+		if err != nil || !result.Success || result.ID != action {
+			t.Fatal(result, err)
+		}
+		if action == "reconnect_helper" {
+			if _, _, err := peer.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+				t.Fatal("expected normal disconnect", err)
+			}
+		}
+	}
+}

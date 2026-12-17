@@ -232,7 +232,7 @@ func splitCSV(line string) []string {
 }
 
 func (p *OSProbe) javaProcessesUnix(ctx context.Context) ([]JavaProcess, error) {
-	cmd := exec.CommandContext(ctx, "ps", "-eo", "pid,user,args")
+	cmd := exec.CommandContext(ctx, "ps", "-eww", "-o", "pid,user,comm,args")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
@@ -243,20 +243,17 @@ func (p *OSProbe) javaProcessesUnix(ctx context.Context) ([]JavaProcess, error) 
 	for scanner.Scan() {
 		line := scanner.Text()
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 4 || fields[2] != "java" {
 			continue
 		}
-		cmdline := strings.Join(fields[2:], " ")
-		if !strings.Contains(strings.ToLower(cmdline), "java") {
-			continue
-		}
+		cmdline := strings.Join(fields[3:], " ")
 		pid, err := strconv.Atoi(fields[0])
 		if err != nil {
 			continue
 		}
 		procs = append(procs, JavaProcess{PID: pid, User: fields[1], Cmdline: cmdline})
 	}
-	return procs, nil
+	return procs, scanner.Err()
 }
 
 func parseWmicList(s string) []JavaProcess {

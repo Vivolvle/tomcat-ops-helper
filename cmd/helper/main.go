@@ -126,6 +126,11 @@ func main() {
 		}
 	}()
 
+	// Keep the handshake and Authorization header on the same startup credentials after reload_config.
+	clientID, token := cfg.ClientID, cfg.Token
+	if clientID == "" {
+		clientID = "helper-" + hostname
+	}
 	client, err := wsclient.New(wsclient.Options{
 		URL:                cfg.ServerURL,
 		Token:              cfg.Token,
@@ -135,13 +140,9 @@ func main() {
 		ReconnectInterval:  cfg.ReconnectInterval,
 		Logger:             logger,
 		Hello: func() protocol.Hello {
-			clientID := cfg.ClientID
-			if clientID == "" {
-				clientID = "helper-" + hostname
-			}
 			return protocol.Hello{
 				ClientID: clientID,
-				Token:    cfg.Token,
+				Token:    token,
 				Version:  helperVersion,
 				Hostname: hostname,
 				SentAt:   time.Now().UnixMilli(),

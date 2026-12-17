@@ -80,6 +80,9 @@ func isInteresting(p JavaProcess, tomcatHome string) bool {
 	if p.PID == os.Getpid() {
 		return false
 	}
+	if runtime.GOOS == "linux" {
+		return matchesBase(p, tomcatHome)
+	}
 	lc := strings.ToLower(p.Cmdline)
 	if lc == "" {
 		// prunsrv-hosted JVMs may only be identifiable by image name
@@ -204,7 +207,10 @@ func (r *Registry) stopService(ctx context.Context, params json.RawMessage) (jso
 	if v, ok := p["timeout"].(float64); ok && v > 0 {
 		timeout = time.Duration(v * float64(time.Second))
 	}
-	serviceName := r.discoverWindowsServiceName(ctx)
+	if runtime.GOOS == "linux" {
+		return r.linuxService(ctx, "stop", timeout)
+	}
+	serviceName := r.discoverServiceName(ctx)
 	if serviceName == "" {
 		return nil, fmt.Errorf("stop_service: cannot determine Windows service name")
 	}
@@ -310,7 +316,10 @@ func (r *Registry) startService(ctx context.Context, params json.RawMessage) (js
 	if v, ok := p["timeout"].(float64); ok && v > 0 {
 		timeout = time.Duration(v * float64(time.Second))
 	}
-	serviceName := r.discoverWindowsServiceName(ctx)
+	if runtime.GOOS == "linux" {
+		return r.linuxService(ctx, "start", timeout)
+	}
+	serviceName := r.discoverServiceName(ctx)
 	if serviceName == "" {
 		return nil, fmt.Errorf("start_service: cannot determine Windows service name")
 	}
@@ -395,7 +404,7 @@ func (r *Registry) waitCatalina(ctx context.Context, params json.RawMessage) (js
 		state = "gone" // default
 	}
 	data := WaitCatalinaData{Wanted: state}
-	serviceName := r.discoverWindowsServiceName(ctx)
+	serviceName := r.discoverServiceName(ctx)
 	if serviceName != "" {
 		data.ServiceName = serviceName
 	}
@@ -539,7 +548,7 @@ func (r *Registry) deploy(ctx context.Context, params json.RawMessage) (json.Raw
 // error — step failures are recorded on data and the cycle stops there
 // (callers get the partial picture, matching the pre-task contract).
 func (r *Registry) deployCore(ctx context.Context, data *DeployData, notify func(), src, dst string, restart bool, stopTimeout, startTimeout time.Duration) {
-	serviceName := r.discoverWindowsServiceName(ctx)
+	serviceName := r.discoverServiceName(ctx)
 	if serviceName != "" {
 		data.ServiceName = serviceName
 	}
@@ -663,6 +672,9 @@ func (r *Registry) fallbackStart(ctx context.Context, serviceName string, timeou
 // queryServiceState parses the STATE line out of `sc query` output, e.g.
 // "STATE              : 4  RUNNING" → "RUNNING".
 func (r *Registry) queryServiceState(ctx context.Context, serviceName string) (string, error) {
+	if runtime.GOOS == "linux" {
+		return r.linuxState(ctx)
+	}
 	q, err := r.executor.Exec(ctx, fmt.Sprintf("sc query %q", serviceName), r.cfg.TomcatHome)
 	if err != nil {
 		return "", fmt.Errorf("sc query %s: %w", serviceName, err)
@@ -738,8 +750,23 @@ func (r *Registry) restartSync(ctx context.Context, params json.RawMessage) (jso
 	if v, ok := p["start_timeout"].(float64); ok && v > 0 {
 		startTimeout = time.Duration(v * float64(time.Second))
 	}
+	if runtime.GOOS == "linux" {
+		down, err := r.linuxControl(ctx, "stop", stopTimeout)
+		if err != nil {
+			return nil, err
+		}
+		up, err := r.linuxControl(ctx, "start", startTimeout)
+		if err != nil {
+			return nil, err
+		}
+		mode := "systemd"
+		if r.cfg.ServiceName == "" {
+			mode = "scripts"
+		}
+		return mustMarshal(RestartData{Mode: mode, ServiceName: r.linuxTarget(), Shutdown: down, Startup: up, Exited: true}), nil
+	}
 	if runtime.GOOS == "windows" {
-		serviceName := r.discoverWindowsServiceName(ctx)
+		serviceName := r.discoverServiceName(ctx)
 		if data, handled, err := r.restartWindowsService(ctx, serviceName, stopTimeout, startTimeout); handled {
 			if err != nil {
 				return nil, err
@@ -781,11 +808,14 @@ func (r *Registry) restartSync(ctx context.Context, params json.RawMessage) (jso
 	return mustMarshal(RestartData{Mode: "scripts", Shutdown: shutdown, Startup: startup}), nil
 }
 
-// discoverWindowsServiceName prefers the configured name, then looks through
+// discoverServiceName prefers the configured name, then looks through
 // SCM entries for a service whose binary path references this Tomcat home.
 // This covers names such as "tomcat10-esb" that cannot be inferred from the
 // HTTP connector port. The server.xml-derived name remains a final fallback.
-func (r *Registry) discoverWindowsServiceName(ctx context.Context) string {
+func (r *Registry) discoverServiceName(ctx context.Context) string {
+	if runtime.GOOS == "linux" {
+		return r.linuxTarget()
+	}
 	if r.cfg.ServiceName != "" {
 		return r.cfg.ServiceName
 	}
@@ -851,6 +881,9 @@ func (r *Registry) restartWindowsService(ctx context.Context, serviceName string
 }
 
 func (r *Registry) waitServiceState(ctx context.Context, serviceName, wanted string) error {
+	if runtime.GOOS == "linux" {
+		return r.waitLinuxState(ctx, wanted)
+	}
 	for {
 		q, err := r.executor.Exec(ctx, fmt.Sprintf("sc query %q", serviceName), r.cfg.TomcatHome)
 		if err != nil {
