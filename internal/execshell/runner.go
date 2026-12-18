@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"sync"
 	"time"
@@ -42,22 +43,43 @@ func NewOSRunner() *OSRunner { return &OSRunner{} }
 // Run implements Runner. It captures stdout and stderr separately, applies
 // context for timeout, and packs the exit code into Result.
 func (r *OSRunner) Run(ctx context.Context, name string, args []string, workDir string) (Result, error) {
+	var stdout, stderr bytes.Buffer
+	result, err := r.run(ctx, name, args, workDir, &stdout, &stderr)
+	result.Stdout = stdout.String()
+	result.Stderr = stderr.String()
+	return result, err
+}
+
+type byteCounter int
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	*c += byteCounter(len(p))
+	return len(p), nil
+}
+
+func (r *OSRunner) runSummary(ctx context.Context, name string, args []string, workDir string) (Result, error) {
+	var stdout, stderr byteCounter
+	result, err := r.run(ctx, name, args, workDir, &stdout, &stderr)
+	result.OutputBytes = int(stdout + stderr)
+	return result, err
+}
+
+func (r *OSRunner) run(ctx context.Context, name string, args []string, workDir string, stdout, stderr io.Writer) (Result, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	configureCmdLine(cmd, name, args)
 	configureCancellation(cmd)
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
 	}
 	r.active.Store(cmd.Process.Pid, RunningCommand{cmd.Process.Pid, name, append([]string(nil), args...), workDir, time.Now()})
 	defer r.active.Delete(cmd.Process.Pid)
 	err := cmd.Wait()
-	res := Result{Stdout: stdout.String(), Stderr: stderr.String()}
+	res := Result{}
 	if ctx.Err() != nil {
 		return res, ctx.Err()
 	}

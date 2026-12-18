@@ -25,11 +25,12 @@ type Runner interface {
 
 // Result captures everything we care about from a single invocation.
 type Result struct {
-	Stdout    string
-	Stderr    string
-	ExitCode  int
-	Took      time.Duration
-	Truncated bool
+	Stdout      string
+	Stderr      string
+	ExitCode    int
+	Took        time.Duration
+	Truncated   bool
+	OutputBytes int
 }
 
 // Auditor receives one entry per execution. It can be nil to disable auditing.
@@ -223,10 +224,11 @@ func looksLikePath(tok string) bool {
 // Executor ties the pieces together: blacklist check, work-dir check, runner
 // invocation, truncation, audit.
 type Executor struct {
-	cfg     *config.HelperConfig
-	runner  Runner
-	auditor Auditor
-	now     func() time.Time
+	cfg         *config.HelperConfig
+	runner      Runner
+	sudoTickets sudoTickets
+	auditor     Auditor
+	now         func() time.Time
 }
 
 // NewExecutor builds an Executor with the default OS runner.
@@ -258,6 +260,59 @@ var ErrEmpty = errors.New("empty command")
 
 // Exec runs cmd in workDir, enforcing guard rails and audit logging.
 func (e *Executor) Exec(ctx context.Context, cmd, workDir string) (Result, error) {
+	return e.exec(ctx, cmd, workDir, false)
+}
+
+// ExecSummary records output size without retaining shell output.
+func (e *Executor) ExecSummary(ctx context.Context, cmd, workDir string) (Result, error) {
+	return e.exec(ctx, cmd, workDir, true)
+}
+
+func (e *Executor) exec(ctx context.Context, cmd, workDir string, summary bool) (Result, error) {
+	cmd = strings.TrimSpace(cmd)
+	name, args := splitCommand(cmd)
+	run := e.runner.Run
+	if runner, ok := e.runner.(*OSRunner); summary && ok {
+		run = runner.runSummary
+	}
+	return e.execute(ctx, cmd, workDir, summary, name, args, run)
+}
+
+func (e *Executor) ExecSudo(ctx context.Context, argv []string, workDir, ticket, ciphertext string) (Result, error) {
+	if runtime.GOOS != "linux" {
+		return Result{}, fmt.Errorf("sudo_argv is available on Linux")
+	}
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) != argv[0] || argv[0] == "" || strings.HasPrefix(argv[0], "-") {
+		return Result{}, fmt.Errorf("sudo_argv requires an executable followed by separate arguments")
+	}
+	if pattern, blocked := IsBlacklisted(strings.Join(argv, " ")); blocked {
+		e.audit(fmt.Sprintf("sudo %q", argv), workDir, Result{ExitCode: -1}, 0, "blacklisted: "+pattern)
+		return Result{}, fmt.Errorf("%w (matched %s)", ErrBlacklisted, pattern)
+	}
+	for _, arg := range argv {
+		if strings.ContainsAny(arg, "\x00\r\n") {
+			return Result{}, fmt.Errorf("sudo_argv arguments cannot contain NUL or newlines")
+		}
+		path := arg
+		if strings.HasPrefix(arg, "-") {
+			_, path, _ = strings.Cut(arg, "=")
+		}
+		if filepath.IsAbs(path) && !e.cfg.IsAllowedWorkDir(path) {
+			return Result{}, fmt.Errorf("%w: %s (must be inside allowed_dirs)", ErrCommandPathNotAllowed, path)
+		}
+	}
+	command := fmt.Sprintf("sudo %q", argv)
+	return e.execute(ctx, command, workDir, false, "/usr/bin/sudo", argv, func(ctx context.Context, name string, args []string, dir string) (Result, error) {
+		password, err := e.sudoTickets.decrypt(ticket, ciphertext, command, dir)
+		if err != nil {
+			return Result{}, err
+		}
+		defer clear(password)
+		return runSudo(ctx, name, args, dir, password)
+	})
+}
+
+func (e *Executor) execute(ctx context.Context, cmd, workDir string, summary bool, name string, args []string, run func(context.Context, string, []string, string) (Result, error)) (Result, error) {
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" {
 		return Result{}, ErrEmpty
@@ -288,15 +343,22 @@ func (e *Executor) Exec(ctx context.Context, cmd, workDir string) (Result, error
 	timeoutCtx, cancel := contextDeadlineOr(ctx, e.cfg.CommandTimeout)
 	defer cancel()
 
-	name, args := splitCommand(cmd)
 	started := e.now()
-	raw, err := e.runner.Run(timeoutCtx, name, args, workDir)
+	raw, err := run(timeoutCtx, name, args, workDir)
 	took := e.now().Sub(started)
+	if summary {
+		raw.OutputBytes += len(raw.Stdout) + len(raw.Stderr)
+		raw.Stdout, raw.Stderr = "", ""
+		raw.Truncated = int64(raw.OutputBytes) > e.cfg.MaxOutputSize
+	}
 	if err != nil {
 		// Runner returned a timeout / context error; surface a sentinel.
 		if errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) {
-			e.audit(cmd, workDir, Result{ExitCode: -1, Took: took}, took, "timeout")
-			return Result{Took: took}, fmt.Errorf("exec timeout after %s", took.Round(time.Millisecond))
+			timedOut := Result{Took: took, OutputBytes: raw.OutputBytes, Truncated: raw.Truncated}
+			auditResult := timedOut
+			auditResult.ExitCode = -1
+			e.audit(cmd, workDir, auditResult, took, "timeout")
+			return timedOut, fmt.Errorf("exec timeout after %s", took.Round(time.Millisecond))
 		}
 		e.audit(cmd, workDir, raw, took, err.Error())
 		return raw, err
@@ -322,7 +384,7 @@ func (e *Executor) audit(cmd, workDir string, r Result, took time.Duration, note
 		WorkDir:     workDir,
 		ExitCode:    r.ExitCode,
 		TookMs:      took.Milliseconds(),
-		OutputBytes: len(r.Stdout) + len(r.Stderr),
+		OutputBytes: r.OutputBytes + len(r.Stdout) + len(r.Stderr),
 		Truncated:   r.Truncated,
 		Error:       note,
 	})

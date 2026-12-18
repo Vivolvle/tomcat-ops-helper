@@ -460,6 +460,8 @@ func (r *Registry) waitCatalina(ctx context.Context, params json.RawMessage) (js
 
 // DeployData is the JSON returned by "deploy".
 type DeployData struct {
+	ExecSteps     []ExecStepStatus  `json:"-"`
+	Release       *ReleaseResult    `json:"release,omitempty"`
 	RestartResult *RestartData      `json:"restart_result,omitempty"`
 	ServiceName   string            `json:"service_name,omitempty"`
 	StopResult    *StopServiceData  `json:"stop_result,omitempty"`
@@ -484,8 +486,14 @@ func (r *Registry) deploy(ctx context.Context, params json.RawMessage) (json.Raw
 	if err != nil {
 		return nil, err
 	}
+	if _, ok := p["version"]; ok {
+		return r.deployRelease(ctx, p)
+	}
 	src, _ := p["src"].(string)
 	dst, _ := p["dest"].(string)
+	if (src == "" || dst == "") && r.linuxReleaseProgram() != "" {
+		return nil, fmt.Errorf("deploy: provide both src and dest for a direct jar deployment, or only version for a protected release")
+	}
 	restart := true
 	if v, ok := p["restart"].(bool); ok {
 		restart = v
@@ -1537,16 +1545,17 @@ func writeAtomic(tmp, dst string, payload []byte, mode os.FileMode) error {
 // the credential, and Status.LastError tells you why a connector is
 // down without leaking anything.
 type ValidateData struct {
-	Now            time.Time                    `json:"now"`
-	ConfigLoadedAt time.Time                    `json:"config_loaded_at"`
-	TomcatHome     string                       `json:"tomcat_home"`
-	TomcatExists   bool                         `json:"tomcat_exists"`
-	JDKHome        string                       `json:"jdk_home"`
-	JDKExists      bool                         `json:"jdk_exists"`
-	LogDir         string                       `json:"log_dir"`
-	LogDirExists   bool                         `json:"log_dir_exists"`
-	AllowedDirs    []ValidateAllowedDir         `json:"allowed_dirs"`
-	Connectors     map[string]ValidateConnector `json:"connectors"`
+	LinuxReleaseProgram string                       `json:"linux_release_program,omitempty"`
+	Now                 time.Time                    `json:"now"`
+	ConfigLoadedAt      time.Time                    `json:"config_loaded_at"`
+	TomcatHome          string                       `json:"tomcat_home"`
+	TomcatExists        bool                         `json:"tomcat_exists"`
+	JDKHome             string                       `json:"jdk_home"`
+	JDKExists           bool                         `json:"jdk_exists"`
+	LogDir              string                       `json:"log_dir"`
+	LogDirExists        bool                         `json:"log_dir_exists"`
+	AllowedDirs         []ValidateAllowedDir         `json:"allowed_dirs"`
+	Connectors          map[string]ValidateConnector `json:"connectors"`
 }
 
 // ValidateAllowedDir is one entry of allowed_dirs with an existence check.
@@ -1598,16 +1607,17 @@ func (r *Registry) validateConfig(ctx context.Context) (json.RawMessage, error) 
 	}
 
 	data := ValidateData{
-		Now:            time.Now().UTC(),
-		ConfigLoadedAt: r.cfg.LoadedAt.UTC(),
-		TomcatHome:     r.cfg.TomcatHome,
-		TomcatExists:   tomcatErr == nil,
-		JDKHome:        r.cfg.JDKHome,
-		JDKExists:      jdkErr == nil,
-		LogDir:         r.cfg.LogDir,
-		LogDirExists:   logErr == nil,
-		AllowedDirs:    dirs,
-		Connectors:     connectors,
+		LinuxReleaseProgram: r.linuxReleaseProgram(),
+		Now:                 time.Now().UTC(),
+		ConfigLoadedAt:      r.cfg.LoadedAt.UTC(),
+		TomcatHome:          r.cfg.TomcatHome,
+		TomcatExists:        tomcatErr == nil,
+		JDKHome:             r.cfg.JDKHome,
+		JDKExists:           jdkErr == nil,
+		LogDir:              r.cfg.LogDir,
+		LogDirExists:        logErr == nil,
+		AllowedDirs:         dirs,
+		Connectors:          connectors,
 	}
 	return mustMarshal(data), nil
 }

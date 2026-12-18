@@ -34,8 +34,20 @@ func (r *Registry) Tools() []Tool {
 				t.Description = "Control Linux Tomcat via systemd service_name or Tomcat bin scripts when empty. Poll task_status if task_id returned."
 			case "deploy":
 				t.Description = "Stop Linux Tomcat, optionally replace the jar, then start and check state. Poll task_status for asynchronous results."
+				if r.linuxReleaseProgram() != "" {
+					t.Description += " For a protected application release, pass only version (an administrator-approved release ID). This returns a task_id immediately. Poll task_status until done and inspect deploy.error and deploy.release. For direct jar replacement pass src and dest instead."
+					schema, _ := decodeParams(deploySchema)
+					delete(schema, "required")
+					schema["properties"].(map[string]any)["version"] = map[string]any{"type": "string", "pattern": releaseVersionPattern}
+					t.InputSchema = mustMarshal(schema)
+				}
+			case "exec":
+				t.Description += " On Linux, send steps instead of cmd for ordered, independently timed operations. Each step uses its shell's final exit code. A failed step stops the sequence. Steps default to async and return a task_id; use task_status for paged step summaries. Shell stdout and stderr are excluded from tracked results."
+				t.InputSchema = execStepsSchema
+				t.Description += " For sudo authentication use sudo_challenge, then pass the same sudo_argv, sudo_ticket and sudo_ciphertext. Only RSA-OAEP ciphertext is accepted. Never put passwords in cmd or argv."
 			}
 		}
+		core = append(core, sudoChallengeTool)
 	}
 	if r.dbops["erp_db_operator"] != nil {
 		core = append(core, formContentTool)
@@ -106,8 +118,8 @@ func coreTools() []Tool {
 		},
 		{
 			Name:        "task_status",
-			Description: "Status of long-running helper tasks (currently deploys). With task_id: the full snapshot incl. per-step results and error. Without task_id: list of recent tasks so you can find one after a timed-out call. Deploy keeps running in the background even when the calling tool timed out — poll this instead of guessing from jar mtimes or sc query.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"string","description":"Optional task id returned by deploy. Omit to list all tasks."}},"additionalProperties":false}`),
+			Description: "Status of long-running deploy, restart and Linux exec step tasks. With task_id: results and error. Without task_id: recent tasks. For exec tasks, use offset and limit to page through step summaries and follow exec.next_offset.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"string","description":"Omit to list recent tasks."},"offset":{"type":"integer","minimum":0,"description":"Zero-based offset for exec step summaries."},"limit":{"type":"integer","minimum":1,"maximum":32,"description":"Page size for exec steps, default 10."}},"additionalProperties":false}`),
 		},
 		{
 			Name:        "wait_for_catalina",
@@ -288,6 +300,39 @@ var execSchema = json.RawMessage(`{
 	"required":["cmd"],
 	"additionalProperties":false
 }`)
+
+var execStepsSchema = json.RawMessage(`{
+	"type":"object",
+	"properties":{
+		"cmd":{"type":"string","description":"Raw shell request through sh -c. Use cmd or steps."},
+		"work_dir":{"type":"string","description":"Working directory under allowed_dirs. Defaults to the configured Tomcat directory or the first existing allowed directory."},
+		"shell":{"type":"string","enum":["powershell","pwsh","cmd","sh"],"description":"Shell override for raw cmd requests."},
+		"timeout":{"type":"integer","minimum":1,"description":"Timeout in seconds for raw cmd requests."},
+		"async":{"type":"boolean","description":"For steps only. Defaults to true. False waits for the task while the call is open."},
+		"sudo_argv":{"type":"array","minItems":1,"items":{"type":"string"},"description":"One sudo executable and its separate arguments. Incompatible with cmd, steps, shell and async."},
+		"sudo_ticket":{"type":"string","description":"Single-use ticket from sudo_challenge for the same command and working directory."},
+		"sudo_ciphertext":{"type":"string","description":"Base64-encoded RSA-OAEP SHA-256 ciphertext. Encrypt the password locally using the public_key_spki returned by sudo_challenge."},
+		"steps":{
+			"type":"array","minItems":1,"maxItems":32,
+			"items":{
+				"type":"object",
+				"properties":{
+					"name":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+					"cmd":{"type":"string","minLength":1},
+					"timeout":{"type":"integer","minimum":1,"maximum":1800}
+				},
+				"required":["name","cmd"],"additionalProperties":false
+			}
+		}
+	},
+	"additionalProperties":false
+}`)
+
+var sudoChallengeTool = Tool{
+	Name:        "sudo_challenge",
+	Description: "Create a Linux-only one-use sudo authentication challenge for one command and work_dir. Returns ticket and base64 DER public_key_spki. Use it from operator-side code that reads credentials locally and encrypts them with RSA-OAEP SHA-256 (empty label). Submit ciphertext with exec. The ticket expires in two minutes.",
+	InputSchema: json.RawMessage(`{"type":"object","properties":{"sudo_argv":{"type":"array","minItems":1,"items":{"type":"string"}},"work_dir":{"type":"string"}},"required":["sudo_argv"],"additionalProperties":false}`),
+}
 
 var writeFileSchema = json.RawMessage(`{
 	"type":"object",

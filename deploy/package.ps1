@@ -12,11 +12,13 @@ Set-Content "$win\run-helper.ps1" -Encoding Ascii -Value 'Set-Location $PSScript
 Copy-Item bin\helper $linux
 Copy-Item deploy\config.linux.example.json "$linux\config.json"
 [IO.File]::WriteAllText("$PWD\$linux\start.sh",([IO.File]::ReadAllText("$PSScriptRoot\start.sh").Replace([string][char]13,'')))
+[IO.File]::WriteAllText("$PWD\$linux\linux-release.sh",([IO.File]::ReadAllText("$PSScriptRoot\linux-release.sh").Replace([string][char]13,'')))
+Copy-Item deploy\linux-release.md "$linux\linux-release.md"
 $zip = 'dist\helper-windows-amd64.zip'
 $tgz = 'dist\helper-linux-amd64.tar.gz'
 tar.exe -a -cf $zip -C $win helper.exe helper-gui.exe run-helper.bat run-helper.ps1 config.json README.md
 if ($LASTEXITCODE) { throw 'zip failed' }
-tar.exe -czf $tgz -C $linux helper start.sh config.json
+tar.exe -czf $tgz -C $linux helper start.sh config.json linux-release.sh linux-release.md
 if ($LASTEXITCODE) { throw 'tar failed' }
 
 function Get-BundleHash($Path) {
@@ -35,7 +37,7 @@ foreach ($pair in @(@($win,'helper-client'),@($linux,'helper-client-linux'))) {
     $src,$name = $pair
     $dir = Join-Path $Tools $name
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $files = if ($src -eq $win) { 'helper.exe','helper-gui.exe','run-helper.bat','run-helper.ps1','README.md','config.json' } else { 'helper','start.sh','config.json' }
+    $files = if ($src -eq $win) { 'helper.exe','helper-gui.exe','run-helper.bat','run-helper.ps1','README.md','config.json' } else { 'helper','start.sh','config.json','linux-release.sh','linux-release.md' }
     foreach ($file in $files) {
         $dest = Join-Path $dir $file
         if ((Test-Path $dest) -and ($file -eq 'config.json' -or ($src -eq $win -and $file -notlike '*.exe'))) { continue }

@@ -42,6 +42,9 @@ type HelperConfig struct {
 	// hit) and fall back to "Tomcat" if nothing is found."
 	ServiceName string `json:"service_name,omitempty"`
 
+	// LinuxReleaseProgram is the administrator-installed, no-argument publisher.
+	LinuxReleaseProgram string `json:"linux_release_program,omitempty"`
+
 	// ESB connector (always MySQL 8). Optional; nil means the esb_db_operator
 	// tool is not advertised.
 	ESB *DBConfig `json:"esb,omitempty"`
@@ -159,23 +162,24 @@ func (c *DBConfig) EffectivePort(driver string) int {
 // rawHelper mirrors HelperConfig with the duration fields kept as raw JSON so
 // we can apply flexible parsing rules.
 type rawHelper struct {
-	ServerURL          string          `json:"server_url"`
-	Token              string          `json:"token"`
-	ClientID           string          `json:"client_id,omitempty"`
-	TomcatHome         string          `json:"tomcat_home"`
-	JDKHome            string          `json:"jdk_home"`
-	LogDir             string          `json:"log_dir"`
-	AllowedDirs        []string        `json:"allowed_dirs"`
-	CommandTimeout     json.RawMessage `json:"command_timeout"`
-	MaxOutputSize      json.RawMessage `json:"max_output_size"`
-	ReconnectInterval  json.RawMessage `json:"reconnect_interval"`
-	HeartbeatInterval  json.RawMessage `json:"heartbeat_interval"`
-	HeartbeatTimeout   json.RawMessage `json:"heartbeat_timeout"`
-	LogFile            string          `json:"log_file"`
-	InsecureSkipVerify bool            `json:"insecure_skip_verify"`
-	ServiceName        string          `json:"service_name,omitempty"`
-	ESB                *DBConfig       `json:"esb,omitempty"`
-	ERP                *DBConfig       `json:"erp,omitempty"`
+	ServerURL           string          `json:"server_url"`
+	Token               string          `json:"token"`
+	ClientID            string          `json:"client_id,omitempty"`
+	TomcatHome          string          `json:"tomcat_home"`
+	JDKHome             string          `json:"jdk_home"`
+	LogDir              string          `json:"log_dir"`
+	AllowedDirs         []string        `json:"allowed_dirs"`
+	CommandTimeout      json.RawMessage `json:"command_timeout"`
+	MaxOutputSize       json.RawMessage `json:"max_output_size"`
+	ReconnectInterval   json.RawMessage `json:"reconnect_interval"`
+	HeartbeatInterval   json.RawMessage `json:"heartbeat_interval"`
+	HeartbeatTimeout    json.RawMessage `json:"heartbeat_timeout"`
+	LogFile             string          `json:"log_file"`
+	InsecureSkipVerify  bool            `json:"insecure_skip_verify"`
+	ServiceName         string          `json:"service_name,omitempty"`
+	LinuxReleaseProgram string          `json:"linux_release_program,omitempty"`
+	ESB                 *DBConfig       `json:"esb,omitempty"`
+	ERP                 *DBConfig       `json:"erp,omitempty"`
 }
 
 // parseDurationValue accepts either a JSON number (interpreted as seconds)
@@ -289,18 +293,19 @@ func parseHelper(raw []byte) (*HelperConfig, error) {
 		return nil, err
 	}
 	cfg := &HelperConfig{
-		ServerURL:          rh.ServerURL,
-		Token:              rh.Token,
-		ClientID:           rh.ClientID,
-		TomcatHome:         rh.TomcatHome,
-		JDKHome:            rh.JDKHome,
-		LogDir:             rh.LogDir,
-		AllowedDirs:        rh.AllowedDirs,
-		LogFile:            rh.LogFile,
-		InsecureSkipVerify: rh.InsecureSkipVerify,
-		ServiceName:        rh.ServiceName,
-		ESB:                rh.ESB,
-		ERP:                rh.ERP,
+		ServerURL:           rh.ServerURL,
+		Token:               rh.Token,
+		ClientID:            rh.ClientID,
+		TomcatHome:          rh.TomcatHome,
+		JDKHome:             rh.JDKHome,
+		LogDir:              rh.LogDir,
+		AllowedDirs:         rh.AllowedDirs,
+		LogFile:             rh.LogFile,
+		InsecureSkipVerify:  rh.InsecureSkipVerify,
+		ServiceName:         rh.ServiceName,
+		LinuxReleaseProgram: rh.LinuxReleaseProgram,
+		ESB:                 rh.ESB,
+		ERP:                 rh.ERP,
 	}
 	var err error
 	if cfg.CommandTimeout, err = parseDurationValue(rh.CommandTimeout, 30*time.Second); err != nil {
@@ -346,6 +351,9 @@ func (c *HelperConfig) Validate() error {
 	}
 	if len(c.AllowedDirs) == 0 {
 		return errors.New("allowed_dirs must list at least one directory")
+	}
+	if p := c.LinuxReleaseProgram; p != "" && (!filepath.IsAbs(p) || filepath.Clean(p) != p || p == string(filepath.Separator) || strings.ContainsAny(p, "\x00\r\n")) {
+		return errors.New("linux_release_program must be an absolute, clean executable path")
 	}
 	if c.CommandTimeout <= 0 {
 		c.CommandTimeout = 30 * time.Second

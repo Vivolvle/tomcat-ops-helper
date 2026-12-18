@@ -22,6 +22,38 @@
 
 Linux 专项测试可在 Linux 环境用 `go test ./internal/actions -run TestLinuxService` 运行。Windows 构建不会自动启动 WSL。
 
+普通账号可通过 `deploy {"version":"版本号"}` 发布管理员已批准的版本，再用 `task_status` 查询结果。管理员先安装应用专用入口并配置精确的免交互授权。Linux 交付包附带发布脚本和[安装说明](deploy/linux-release.md)。
+
+### Linux 多步命令
+
+`exec {"cmd":"check; apply"}` 返回整段 `sh -c` 的最终退出码。分号或换行会继续执行下一条命令，因此 `false; true` 返回 0。需要前一步成功才继续时，用 `{"cmd":"test -s pending.jar && sha256sum pending.jar"}`。管道的退出码默认取最后一段。
+
+要跟踪每步结果，可用同一个 `exec` 工具提交 `steps`：
+
+```json
+{
+  "work_dir": "/opt/deploy",
+  "steps": [
+    {"name": "check", "cmd": "test -s pending.jar", "timeout": 10},
+    {"name": "checksum", "cmd": "sha256sum pending.jar", "timeout": 60}
+  ]
+}
+```
+
+每步在同一工作目录新建独立的 Shell，复用现有路径限制、命令检查和审计。步骤名须唯一。每步仍按该段 Shell 的最终退出码判断，失败或超时后其余步骤标记为 `skipped`。默认异步返回任务 ID，也可设 `async:false` 等待结果。整个任务最多运行 30 分钟。用 `task_status {"task_id":"任务ID","offset":0,"limit":10}` 查看分步记录，按 `next_offset` 翻页。记录包含状态、退出码、耗时、输出字节数和是否超过输出上限（`truncated`）。分步记录仅保留这些信息，标准输出和错误内容由 Helper 丢弃；需要逐段查看应用日志时，使用 `read_file` 或 `tail` 读取已有日志。原有单命令 `cmd` 继续返回标准输出和错误。
+
+### Linux sudo 认证
+
+需要以现场账号现有的 sudo 权限执行单条命令时，通过 MCP 请求 `sudo_challenge`：
+
+```json
+{"sudo_argv":["docker","ps","-a"]}
+```
+
+在操作端进程内读取已授权的凭证，使用返回的 Base64 DER 公钥 `public_key_spki` 执行 RSA-OAEP SHA-256 加密（空标签）。调用 `exec` 时提交相同的 `sudo_argv` 和 `work_dir`，并附上 `sudo_ticket` 和 Base64 `sudo_ciphertext`。票据两分钟内一次有效。Helper 只有见到本次 sudo 的认证提示后才把解密后的凭证写入私有管道。MCP 返回命令的标准输出、错误和退出码。该入口沿用现有 sudo 权限，适用于自身无需标准输入的命令。默认超时 60 秒，可设置为 1–240 秒。
+
+PowerShell 7 操作端可用 [invoke-sudo.ps1](deploy/invoke-sudo.ps1) 从本地凭证文件读取唯一的 `密码:` 或 `password:` 字段并完成加密调用。脚本使用本机 MCP HTTP 桥接，现场 Helper 无需更改启动方式。
+
 ## 通过 Codex 重新连接 helper
 
 可以直接说「让当前 helper 断开并重新连接，回来后检查配置」。对应工具是 `reconnect_helper`，无参数。它只断开当前 WebSocket，helper 进程和 Tomcat 继续运行。不要调用 `restart`，那个工具会重启 Tomcat。

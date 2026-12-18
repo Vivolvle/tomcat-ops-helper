@@ -7,6 +7,7 @@
   "log_dir": "/opt/tomcat/logs",
   "allowed_dirs": ["/opt/tomcat", "/opt/deploy"],
   "service_name": "tomcat.service",
+  "linux_release_program": "",
   "command_timeout": 60,
   "heartbeat_interval": 30,
   "heartbeat_timeout": 90,

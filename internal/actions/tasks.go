@@ -129,6 +129,7 @@ func (tr *taskRegistry) list() []*deployTask {
 type TaskSummaryData struct {
 	TaskID    string `json:"task_id"`
 	Tool      string `json:"tool"`
+	Version   string `json:"version,omitempty"`
 	Step      string `json:"step"`
 	Done      bool   `json:"done"`
 	Error     string `json:"error,omitempty"`
@@ -138,15 +139,16 @@ type TaskSummaryData struct {
 
 // TaskStatusData is the full task_status reply for one task.
 type TaskStatusData struct {
-	TaskID    string       `json:"task_id"`
-	Tool      string       `json:"tool"`
-	Done      bool         `json:"done"`
-	Running   bool         `json:"running"`
-	CreatedAt string       `json:"created_at"`
-	UpdatedAt string       `json:"updated_at"`
-	Deploy    *DeployData  `json:"deploy,omitempty"`
-	Restart   *RestartData `json:"restart,omitempty"`
-	Error     string       `json:"error,omitempty"`
+	TaskID    string         `json:"task_id"`
+	Tool      string         `json:"tool"`
+	Done      bool           `json:"done"`
+	Running   bool           `json:"running"`
+	CreatedAt string         `json:"created_at"`
+	UpdatedAt string         `json:"updated_at"`
+	Deploy    *DeployData    `json:"deploy,omitempty"`
+	Restart   *RestartData   `json:"restart,omitempty"`
+	Exec      *ExecStepsPage `json:"exec,omitempty"`
+	Error     string         `json:"error,omitempty"`
 }
 
 // taskStatus implements the "task_status" action: with task_id, the full
@@ -162,9 +164,14 @@ func (r *Registry) taskStatus(ctx context.Context, params json.RawMessage) (json
 		summaries := []TaskSummaryData{}
 		for _, t := range r.tasks.list() {
 			data, updated, done := t.snapshot()
+			var version string
+			if data.Release != nil {
+				version = data.Release.Version
+			}
 			summaries = append(summaries, TaskSummaryData{
 				TaskID:    t.ID,
 				Tool:      t.Tool,
+				Version:   version,
 				Step:      data.Step,
 				Done:      done,
 				Error:     data.Error,
@@ -193,6 +200,15 @@ func (r *Registry) taskStatus(ctx context.Context, params json.RawMessage) (json
 		out.Restart = data.RestartResult
 		out.Error = data.Error
 	}
+	if t.Tool == "exec" {
+		page, err := pageExecSteps(data.ExecSteps, p)
+		if err != nil {
+			return nil, err
+		}
+		out.Deploy = nil
+		out.Exec = page
+		out.Error = data.Error
+	}
 	return mustMarshal(out), nil
 }
 
@@ -207,14 +223,18 @@ type deployCoreFunc func(ctx context.Context, data *DeployData, notify func())
 // must still run to completion in the background — that is what
 // previously made deploys feel non-deterministic (2026-09-25 report).
 func (r *Registry) runDeployTask(ctx context.Context, core deployCoreFunc) *deployTask {
-	t := r.tasks.newTask("deploy")
-	data := &DeployData{Step: "begin", TaskID: t.ID}
-	t.publish(*data)
+	return r.runTrackedTask(ctx, "deploy", DeployData{Step: "begin"}, core)
+}
+
+func (r *Registry) runTrackedTask(ctx context.Context, tool string, data DeployData, core deployCoreFunc) *deployTask {
+	t := r.tasks.newTask(tool)
+	data.TaskID = t.ID
+	t.publish(data)
 	go func() {
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		defer cancel()
-		core(wctx, data, func() { t.publish(*data) })
-		t.finish(*data)
+		core(wctx, &data, func() { t.publish(data) })
+		t.finish(data)
 	}()
 	return t
 }

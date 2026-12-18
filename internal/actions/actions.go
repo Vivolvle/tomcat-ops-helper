@@ -175,6 +175,22 @@ func (r *Registry) Dispatch(ctx context.Context, name string, params json.RawMes
 		return r.regenService(params)
 	case "exec":
 		return r.execAction(ctx, params)
+	case "sudo_challenge":
+		p, err := decodeParams(params)
+		if err != nil {
+			return nil, err
+		}
+		argv, err := sudoArguments(p)
+		if err != nil {
+			return nil, err
+		}
+		dir, _ := p["work_dir"].(string)
+		workDir, _ := r.resolveWorkDir(dir)
+		challenge, err := r.executor.NewSudoChallenge(argv, workDir)
+		if err != nil {
+			return nil, err
+		}
+		return mustMarshal(challenge), nil
 	case "list_exec":
 		return mustMarshal(map[string]any{"commands": r.executor.Running()}), nil
 	case "read_file":
@@ -211,6 +227,12 @@ func (r *Registry) execAction(ctx context.Context, params json.RawMessage) (json
 	p, err := decodeParams(params)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := p["sudo_argv"]; ok {
+		return r.execAuthenticatedSudo(ctx, p)
+	}
+	if _, ok := p["steps"]; ok {
+		return r.execSteps(ctx, params)
 	}
 	cmdStr, err := requireString(p, "cmd")
 	if err != nil {
@@ -255,6 +277,64 @@ func (r *Registry) execAction(ctx context.Context, params json.RawMessage) (json
 	}
 
 	out, err := r.executor.Exec(ctx, cmdStr, workDir)
+	return execReply(out, err, workDir, fallbackFrom)
+}
+
+func sudoArguments(p map[string]any) ([]string, error) {
+	rawArgs, _ := p["sudo_argv"].([]any)
+	if len(rawArgs) == 0 {
+		return nil, fmt.Errorf("exec: sudo_argv must contain an executable and its separate arguments")
+	}
+	argv := make([]string, len(rawArgs))
+	for i, arg := range rawArgs {
+		s, ok := arg.(string)
+		if !ok {
+			return nil, fmt.Errorf("exec: sudo_argv item %d must be a string", i+1)
+		}
+		argv[i] = s
+	}
+	return argv, nil
+}
+
+func (r *Registry) execAuthenticatedSudo(ctx context.Context, p map[string]any) (json.RawMessage, error) {
+	argv, err := sudoArguments(p)
+	if err != nil {
+		return nil, err
+	}
+	ticket, _ := p["sudo_ticket"].(string)
+	ciphertext, _ := p["sudo_ciphertext"].(string)
+	if ticket == "" || ciphertext == "" {
+		return nil, fmt.Errorf("exec: use sudo_challenge first and send the ticket with the encrypted sudo credential")
+	}
+	timeout := 60.0
+	var explicitWorkDir string
+	for k, value := range p {
+		switch k {
+		case "sudo_argv", "sudo_ticket", "sudo_ciphertext":
+		case "work_dir":
+			var ok bool
+			explicitWorkDir, ok = value.(string)
+			if !ok {
+				return nil, fmt.Errorf("exec: work_dir must be a string")
+			}
+		case "timeout":
+			n, ok := value.(float64)
+			if !ok || n < 1 || n > 240 || n != float64(int(n)) {
+				return nil, fmt.Errorf("exec: sudo timeout must be an integer from 1 through 240 seconds")
+			}
+			timeout = n
+		default:
+			return nil, fmt.Errorf("exec: sudo_argv accepts sudo_ticket, sudo_ciphertext, work_dir and timeout")
+		}
+	}
+	workDir, fallbackFrom := r.resolveWorkDir(explicitWorkDir)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+	out, err := r.executor.ExecSudo(ctx, argv, workDir, ticket, ciphertext)
+	return execReply(out, err, workDir, fallbackFrom)
+}
+
+func execReply(out execshell.Result, err error, workDir, fallbackFrom string) (json.RawMessage, error) {
 	fields := map[string]any{
 		"stdout":    out.Stdout,
 		"stderr":    out.Stderr,
