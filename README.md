@@ -76,14 +76,13 @@ ngrok http 8444 --url https://lilac-shining-stank.ngrok-free.dev
 
 #### Linux 后台启动、查看与停止
 
-在解压目录执行以下命令，启动日志写入 `console.log`。
+在解压目录执行以下命令。启动后可以关闭 SSH 窗口，控制台输出追加到 `nohup.out`。
 
 ```sh
-nohup sh start.sh >console.log 2>&1 </dev/null &
-echo $!  # 记录本次启动的 PID
+nohup sh start.sh &
 ```
 
-`start.sh` 启动后会用 `exec` 切换到 `helper`，PID 保持不变。重新登录后可按 helper 的命令行查找进程。
+停止时，先按 `helper` 的命令行查询当前 PID，再执行 `kill`。
 
 ```sh
 ps -ef | grep '[.]/helper -config ./config.json'  # 第二列是 PID
