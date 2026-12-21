@@ -56,7 +56,9 @@ func (r *Registry) stagePlatformArtifact(ctx context.Context, op dbop.Op, upload
 			if err != nil {
 				return nil, result, err
 			}
-			return nil, platformDownloadResult{Status: "sudo_required", SudoChallenge: &challenge}, nil
+			return nil, platformDownloadResult{
+				Status: "sudo_required", ReceiveHelp: platformDownloadSudoHelp, SudoChallenge: &challenge,
+			}, nil
 		}
 		if err != nil {
 			return nil, result, err

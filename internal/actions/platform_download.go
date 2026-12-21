@@ -20,6 +20,9 @@ const (
 	platformChunkSize     = 256 << 10
 	platformDownloadSlots = 8
 	platformDownloadTTL   = 15 * time.Minute
+
+	platformDownloadReadyHelp = `For ready downloads, run locally in PowerShell 7 from the Helper Client repository: .\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -Handle '<handle>' -OutputPath '<local-output-path>'.`
+	platformDownloadSudoHelp  = `For sudo_required, run locally in PowerShell 7 from the Helper Client repository: .\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -ArtifactKey '<original-artifact-key>' -SudoCredentialFile '<local-credential-file>' -OutputPath '<local-output-path>'. Omit -Handle. By default the script reads a labeled password entry. Add -LastLine if the password is the last nonempty line. The script reads and encrypts the credential locally for a fresh single-use ticket. Keep the credential out of MCP arguments and chat.`
 )
 
 var (
@@ -43,6 +46,7 @@ type platformDownloadResult struct {
 	Handle        string                   `json:"handle"`
 	Status        string                   `json:"status"`
 	Error         string                   `json:"error,omitempty"`
+	ReceiveHelp   string                   `json:"receive_help,omitempty"`
 	Name          string                   `json:"file_name,omitempty"`
 	ContentType   string                   `json:"content_type,omitempty"`
 	Bytes         *int64                   `json:"bytes,omitempty"`

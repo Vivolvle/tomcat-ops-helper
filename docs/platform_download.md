@@ -23,7 +23,7 @@
 .\deploy\receive-platform-download.ps1 -ClientId <helper-id> -Handle <handle> -OutputPath 'D:\diagnostics\run.zip'
 ```
 
-Linux 需要 sudo 的附件用 PowerShell 7 从附件键开始取件。授权按次确认，从操作者本机已有的凭据文件读取密码。密码位于文档最后一个非空行时，加上 `-LastLine`。
+Linux 附件返回 `sudo_required` 时，状态回包的 `receive_help` 会给出接收模板。在操作者本机的 Helper Client 仓库根目录用 PowerShell 7 按原附件键取件。脚本默认从本机凭据文件读取带 `password` 或 `密码` 标签的密码行。密码位于文件最后一个非空行时，加上 `-LastLine`。
 
 ```powershell
 .\deploy\receive-platform-download.ps1 -ClientId <helper-id> -ArtifactKey <artifact-key> `

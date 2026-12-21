@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tomcat-ops-helper/internal/config"
@@ -43,5 +44,11 @@ func TestUnreadableArtifactOffersScopedSudo(t *testing.T) {
 	if result.Status != "sudo_required" || result.SudoChallenge == nil ||
 		result.SudoChallenge.Ticket == "" || result.SudoChallenge.PublicKey == "" {
 		t.Fatalf("permission denial did not yield a scoped challenge: %+v", result)
+	}
+	const command = `.\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -ArtifactKey '<original-artifact-key>' -SudoCredentialFile '<local-credential-file>' -OutputPath '<local-output-path>'`
+	for _, part := range []string{command, "PowerShell 7", "Add -LastLine", "Omit -Handle"} {
+		if !strings.Contains(result.ReceiveHelp, part) {
+			t.Errorf("sudo_required receive_help is missing %q: %q", part, result.ReceiveHelp)
+		}
 	}
 }

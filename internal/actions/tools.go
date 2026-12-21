@@ -80,8 +80,13 @@ func coreTools() []Tool {
 		platformDownloadTool("platform_diagnostic_export", "biz_id",
 			"Export task, step and conversation records for one CHAT bizId from the helper's configured platform ESB database. Poll platform_download_status with the returned handle."),
 		platformDownloadTool("platform_artifact_download", "artifact_key",
-			"Fetch original attachment bytes by artifactKey from the helper's configured platform database and local upload directory. Poll platform_download_status, then save locally with deploy/receive-platform-download.ps1."),
-		{Name: "platform_download_status", Description: "Check a diagnostic or attachment download. When ready, save locally with deploy/receive-platform-download.ps1 using the same helper client ID and handle.", InputSchema: json.RawMessage(`{"type":"object","properties":{"handle":{"type":"string"}},"required":["handle"],"additionalProperties":false}`)},
+			"Fetch original attachment bytes by artifactKey from the helper's configured platform database and local upload directory. Poll platform_download_status with the returned handle. "+
+				platformDownloadReadyHelp+" "+platformDownloadSudoHelp),
+		{
+			Name:        "platform_download_status",
+			Description: "Check a diagnostic or attachment download. " + platformDownloadReadyHelp + " " + platformDownloadSudoHelp,
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"handle":{"type":"string"}},"required":["handle"],"additionalProperties":false}`),
+		},
 		{Name: "list_exec", Description: "List currently running helper shell commands with PID, arguments, working directory and start time. Use kill_pid to stop a command.", InputSchema: emptyObjectSchema},
 		{Name: "read_file", Description: "Read an existing UTF-8 text file in allowed_dirs, up to 1 MiB. Returns exact text and SHA256. Local editor tools cannot read remote helper files. Independent reads may be requested concurrently; coordinate with writers when a consistent version is needed.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}`)},
 		{Name: "replace_text", Description: "Atomically replace literal text in an existing UTF-8 file in allowed_dirs, up to 1 MiB. Preserves BOM and line endings. Default expected_count=1; mismatch leaves file unchanged. Use expected_sha256 from read_file to detect a stale version. Coordinate writes to the same file sequentially, including writes via other tools or processes. For parallel agent work, use separate files and have one owner merge and verify the results after all workers finish; do not assume the hash check protects against external concurrent writers.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"},"expected_count":{"type":"integer","minimum":1},"expected_sha256":{"type":"string"}},"required":["path","old_text","new_text"],"additionalProperties":false}`)},

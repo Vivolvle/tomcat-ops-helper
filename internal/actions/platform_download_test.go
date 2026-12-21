@@ -127,7 +127,7 @@ func TestPlatformArtifactDownloadByKey(t *testing.T) {
 				}
 				return
 			}
-			if result.Status != "ready" || result.Source != tc.source || result.Name != "原件.bin" {
+			if result.Status != "ready" || result.Source != tc.source || result.Name != "原件.bin" || result.ReceiveHelp != "" {
 				t.Fatalf("unexpected attachment status: %+v", result)
 			}
 			if !bytes.Equal(downloadThroughDispatch(t, reg, result), original) {
