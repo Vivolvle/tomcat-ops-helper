@@ -72,7 +72,25 @@ ngrok http 8444 --url https://lilac-shining-stank.ngrok-free.dev
 1. 用 `uname -m` 确认 x86_64。上传到独立目录，运行 `tar -xzf helper-linux-amd64.tar.gz`，也可以直接复制上表中的目录。
 2. 编辑 `config.json`，设置实际的 `server_url`、`token`、唯一的 `client_id`、Tomcat、JDK、日志路径及允许操作的目录。按需参考 config.example.json 增加数据库配置。用 `chmod 600 config.json` 限制读取权限。
 3. systemd 管理的实例填写实际 `service_name`（如 `tomcat.service`），确认当前账号可用 systemctl 非交互启停该服务。脚本管理的实例填空字符串，使用 `bin/startup.sh` 和 `bin/shutdown.sh`，确保启动环境已配置 JAVA_HOME，且 tomcat_home 对应 JVM 的 catalina.base。账号须能通过 ps 看到该实例完整命令行。端口查询需要 ss 或 netstat。
-4. 执行 `sh start.sh` 前台启动，脚本自动补充 helper 执行权限。如需断开终端后继续运行，可执行 `nohup sh start.sh >console.log 2>&1 </dev/null &`。通过 Server 回查 `status`、`validate_config` 和 `list_logs`。服务状态仅代表进程或单元状态，部署后还要验证业务接口。
+4. 执行 `sh start.sh` 前台启动，脚本自动补充 helper 执行权限。需要断开终端后继续运行时，使用下面的后台启动方式。通过 Server 回查 `status`、`validate_config` 和 `list_logs`。服务状态仅代表进程或单元状态，部署后还要验证业务接口。
+
+#### Linux 后台启动、查看与停止
+
+在解压目录执行以下命令，启动日志写入 `console.log`。
+
+```sh
+nohup sh start.sh >console.log 2>&1 </dev/null &
+echo $!  # 记录本次启动的 PID
+```
+
+`start.sh` 启动后会用 `exec` 切换到 `helper`，PID 保持不变。重新登录后可按 helper 的命令行查找进程。
+
+```sh
+ps -ef | grep '[.]/helper -config ./config.json'  # 第二列是 PID
+kill 12345  # 将 12345 换成目标 helper 的实际 PID
+```
+
+同一台机器运行多个 helper 时，先用 `readlink /proc/12345/cwd`（替换为实际 PID）确认工作目录对应要停止的实例。停止后再次执行查询，确认该 PID 已退出。
 
 Linux 专项测试可在 Linux 环境用 `go test ./internal/actions -run TestLinuxService` 运行。Windows 构建不会自动启动 WSL。
 
