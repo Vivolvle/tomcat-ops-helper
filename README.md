@@ -2,7 +2,35 @@
 
 通过反向连接远程运维 Windows 和 Linux 上的 Tomcat。
 
-[启动 operator](#启动-operator) · [双平台交付](#双平台交付) · [配置客户机 helper](#配置客户机-helper) · [常用操作](#常用操作) · [常见问题](#常见问题)
+[升级 ngrok](#windows-手动升级-ngrok) · [启动 operator](#启动-operator) · [双平台交付](#双平台交付) · [配置客户机 helper](#配置客户机-helper) · [常用操作](#常用操作) · [常见问题](#常见问题)
+
+## Windows 手动升级 ngrok
+
+`Update available (version ..., Ctrl-U to update)` 提示本机 ngrok 客户端有新版。`Session Status: online` 表示当前隧道已连上，可以等手头的远程操作结束后再升级。`Connect ngrok x Claude` 是可选的 Claude 连接器入口，升级时可以跳过。[ngrok CLI 更新说明](https://ngrok.com/docs/gateway/agent/cli#ngrok-update) · [Claude 连接器说明](https://ngrok.com/changelog/mcp-claude-directory)
+
+1. 在 PowerShell 确认脚本实际使用的程序路径、当前版本和安装来源。
+
+   ```powershell
+   Get-Command ngrok.exe -CommandType Application -All | Select-Object -ExpandProperty Source
+   ngrok.exe version
+   scoop list ngrok
+   ```
+
+   本机的路径是 `D:\Scoop\shims\ngrok.exe`，由 Scoop 管理。如果列出多条路径，本项目脚本使用第一条。若第一条来自其他安装方式，用对应的包管理器升级。只有手工下载的独立 `ngrok.exe` 才用 `ngrok.exe update`。
+
+2. 等远程任务结束后，在 ngrok 运行窗口按 `Ctrl+C`。如果是通过 `run-server-ngrok.bat` 启动的，这一步会同时停止 ngrok 和 `server.exe`，客户机 helper 会短暂断开。
+
+3. 在 PowerShell 依次更新 Scoop 的软件清单、升级 ngrok、核对版本。Scoop 安装请用以下命令，跳过 ngrok 窗口提示的 `Ctrl+U`。
+
+   ```powershell
+   scoop update
+   scoop update ngrok
+   ngrok.exe version
+   ```
+
+   例如窗口提示 `3.39.16`，升级后版本应为 `3.39.16` 或更新。若 Scoop 提示已是最新版，但版本仍低于提示版本，先复查第 1 步的路径，再用 `scoop info ngrok` 查看软件清单中的版本。如果清单尚未提供新版，可先恢复隧道，等清单更新后再试。
+
+4. 在项目根目录重新运行 `.\run-server-ngrok.bat`。如果原来是单独启动 ngrok，沿用[命令速查](#ngrok-命令速查)里的命令。看到 `Session Status: online` 后，检查 `Forwarding` 是否仍为原域名并指向本机 `8444`，再执行 `Invoke-RestMethod http://127.0.0.1:7777/clients`，确认预期的 helper 已重新连上。
 
 ## ngrok 命令速查
 
