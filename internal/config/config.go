@@ -44,6 +44,8 @@ type HelperConfig struct {
 
 	// LinuxReleaseProgram is the administrator-installed, no-argument publisher.
 	LinuxReleaseProgram string `json:"linux_release_program,omitempty"`
+	// ArtifactUploadRoot is the platform's local upload root (jeecg.path.upload).
+	ArtifactUploadRoot string `json:"artifact_upload_root,omitempty"`
 
 	// ESB connector (always MySQL 8). Optional; nil means the esb_db_operator
 	// tool is not advertised.
@@ -178,6 +180,7 @@ type rawHelper struct {
 	InsecureSkipVerify  bool            `json:"insecure_skip_verify"`
 	ServiceName         string          `json:"service_name,omitempty"`
 	LinuxReleaseProgram string          `json:"linux_release_program,omitempty"`
+	ArtifactUploadRoot  string          `json:"artifact_upload_root,omitempty"`
 	ESB                 *DBConfig       `json:"esb,omitempty"`
 	ERP                 *DBConfig       `json:"erp,omitempty"`
 }
@@ -304,6 +307,7 @@ func parseHelper(raw []byte) (*HelperConfig, error) {
 		InsecureSkipVerify:  rh.InsecureSkipVerify,
 		ServiceName:         rh.ServiceName,
 		LinuxReleaseProgram: rh.LinuxReleaseProgram,
+		ArtifactUploadRoot:  rh.ArtifactUploadRoot,
 		ESB:                 rh.ESB,
 		ERP:                 rh.ERP,
 	}
@@ -382,6 +386,9 @@ func (c *HelperConfig) Validate() error {
 			return fmt.Errorf("allowed_dirs[%d] invalid: %w", i, err)
 		}
 		c.AllowedDirs[i] = abs
+	}
+	if p := c.ArtifactUploadRoot; p != "" && (!filepath.IsAbs(p) || filepath.Clean(p) != p || !c.IsAllowedWorkDir(p)) {
+		return errors.New("artifact_upload_root must be a clean absolute path within allowed_dirs")
 	}
 	if abs, err := filepath.Abs(c.TomcatHome); err == nil {
 		c.TomcatHome = abs

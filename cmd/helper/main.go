@@ -119,6 +119,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				registry.CleanupPlatformDownloads()
 				if n := registry.CleanupStaleUploads(10 * time.Minute); n > 0 {
 					logger.Printf("upload cleanup: removed %d stale session(s)", n)
 				}
@@ -184,6 +185,7 @@ func main() {
 	if err := client.Run(ctx); err != nil && err != context.Canceled {
 		fatal(err)
 	}
+	registry.ClosePlatformDownloads()
 	logger.Printf("helper: stopped")
 }
 

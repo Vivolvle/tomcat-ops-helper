@@ -31,6 +31,10 @@ type sudoTickets struct {
 }
 
 func (e *Executor) NewSudoChallenge(argv []string, workDir string) (SudoChallenge, error) {
+	return e.newSudoChallenge(fmt.Sprintf("sudo %q", argv), workDir)
+}
+
+func (e *Executor) newSudoChallenge(command, workDir string) (SudoChallenge, error) {
 	if runtime.GOOS != "linux" {
 		return SudoChallenge{}, fmt.Errorf("sudo authentication is available on Linux")
 	}
@@ -58,7 +62,7 @@ func (e *Executor) NewSudoChallenge(argv []string, workDir string) (SudoChalleng
 		tickets.pending = make(map[string]sudoTicket)
 	}
 	id := rand.Text()
-	tickets.pending[id] = sudoTicket{key, fmt.Sprintf("sudo %q", argv), workDir, now.Add(2 * time.Minute)}
+	tickets.pending[id] = sudoTicket{key, command, workDir, now.Add(2 * time.Minute)}
 	return SudoChallenge{Ticket: id, PublicKey: base64.StdEncoding.EncodeToString(pub)}, nil
 }
 

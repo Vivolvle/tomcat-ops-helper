@@ -2,6 +2,32 @@
 
 通过反向连接远程运维 Windows 和 Linux 上的 Tomcat。
 
+[启动 operator](#启动-operator) · [双平台交付](#双平台交付) · [配置客户机 helper](#配置客户机-helper) · [常用操作](#常用操作) · [常见问题](#常见问题)
+
+## ngrok 命令速查
+
+**固定公网网址 → 本机 HTTP 服务**。把 `8080` 换成要开放的端口，把 `--url` 后的网址换成你账号下可用的公网地址。
+
+```powershell
+ngrok http 127.0.0.1:8080 --url https://my-app.ngrok.dev
+```
+
+**本项目的固定网址 → 本机 8444**。这是 [run-server-ngrok.ps1](run-server-ngrok.ps1) 里的命令，适用于 server 已启动、隧道还没开的情况。
+
+```powershell
+ngrok http 8444 --url https://lilac-shining-stank.ngrok-free.dev
+```
+
+**同时开放其他端口时，请用另一个可用域名。** 省略 `--url` 会使用账号的默认开发域名，可能与正在运行的 helper 隧道冲突。实际公网网址看 ngrok 窗口里的 `Forwarding`。
+
+| 其他场景 | PowerShell 命令 |
+|---|---|
+| 用默认域名转发到本机前端 | `ngrok http 5173` |
+| 指定内网 IP 和端口 | `ngrok http 192.168.1.20:8080 --url https://my-app.ngrok.dev` |
+| 本地服务本身使用 HTTPS | `ngrok http https://localhost:9443 --url https://my-app.ngrok.dev` |
+
+只开放允许公网访问的服务。**不要映射本项目的 `7777`**，它是本机 Agent 调用运维命令的 HTTP 接口。更多参数见 [ngrok CLI 文档](https://ngrok.com/docs/gateway/agent/cli#ngrok-http)。
+
 ## 双平台交付
 
 在 Windows 项目根目录执行 `build.bat`。脚本构建 Windows 客户端、GUI 和服务端，运行 Windows 测试，再交叉编译静态 Linux 客户端。打包需要 Windows 自带的 tar.exe 和 PowerShell。成功后自动同步并逐文件核对 SHA-256。
@@ -65,11 +91,9 @@ PowerShell 7 操作端可用 [invoke-sudo.ps1](deploy/invoke-sudo.ps1) 从本地
 ## 架构
 
 ```
-[客户机]                       [operator 本机]                      [opencode agent]
-helper.exe  ──reverse-wss──▶  cloudflared tunnel  ◀──HTTPS──       mcpstdio.exe
- (wss 客户端)                  server.exe (wss relay + HTTP bridge)  (stdio→HTTP)
-                              监听 :8443 (wss) / :8444 (ws)         监听 127.0.0.1:7777
-                              HTTP bridge :7777                      pinned MCP_CLIENT_ID
+内网直连    helper ──WSS──▶ server.exe :8443
+公网穿透    helper ──WSS──▶ ngrok / Cloudflare ──WS──▶ server.exe 127.0.0.1:8444
+本机调用    Agent ──stdio──▶ mcpstdio.exe ──HTTP──▶ server.exe 127.0.0.1:7777
 ```
 
 `server.exe` 一个进程可以同时接多个 `helper.exe`（不同 `client_id`），
@@ -102,42 +126,52 @@ go build -ldflags="-s -w" -o bin\mcpstdio.exe .\cmd\mcpstdio
 
 ## 启动 operator
 
-### ngrok 固定域名
+按客户机能否直接访问 operator 选择一种方式。下列命令都在 operator 项目根目录的 PowerShell 中执行。
 
-在 PowerShell 中运行（`ngrok.exe` 需在 `PATH` 中，并已配置账号）：
+| 连接方式 | operator 启动方式 | 客户机 `config.json` 的 `server_url` |
+|---|---|---|
+| 内网直连 | `.\run-server.ps1` | `wss://ops.example.com:8443/ws` |
+| 公网穿透 · ngrok | `.\run-server-ngrok.bat` | `wss://lilac-shining-stank.ngrok-free.dev/ws` |
+| 公网穿透 · Cloudflare | `.\run-server.ps1` + 另开终端运行 cloudflared | `wss://xxxx.trycloudflare.com/ws` 或自有域名 |
 
-```powershell
-.\run-server-ngrok.bat
-```
-
-脚本会打开一个独立窗口，启动 `server.exe`，等它监听 `8444` 后再启动 ngrok。窗口会显示运行日志，在窗口内按 `Ctrl+C` 停止两者。
-客户机 `config.json` 的 `server_url` 填 `wss://lilac-shining-stank.ngrok-free.dev/ws`。
-
-### Cloudflare Tunnel
-
-两个独立终端，分别跑：
-
-**终端 1 — server.exe**
+### 方式一 · 内网直连
 
 ```powershell
 .\run-server.ps1
 ```
 
-看到 `wss listening on :8443` + `agent http listening on 127.0.0.1:7777` 即就绪。
+把 `ops.example.com` 换成客户机可访问、与服务端证书匹配的内网主机名或 IP。`8443` 对应 [server.json](#配置-serverjson) 的 `listen`。
 
-**终端 2 — cloudflared 内网穿透**
+### 方式二 · 公网穿透
 
-`cloudflared` 全路径是 `D:\tools\cloudflared.exe`，powershell 里直接敲全路径即可。
+ngrok 和 Cloudflare 任选一个。两者都转发到本机 `ws_listen`（默认 `127.0.0.1:8444`，明文 WS）。客户机用公网域名连接，将 `https://` 换成 `wss://` 并在末尾加 `/ws`，无需填写本机端口。
 
-两种用法二选一：
+#### ngrok 固定域名
+
+确保 `ngrok.exe` 在 `PATH` 中且已配置账号。要一起启动 server 和 ngrok，运行：
+
+```powershell
+.\run-server-ngrok.bat
+```
+
+脚本会打开一个独立窗口，启动 `server.exe`，等它监听 `8444` 后再启动 ngrok。在该窗口按 `Ctrl+C` 会同时停止两者。若 server 已在运行，只需按[命令速查](#ngrok-命令速查)单独启动 ngrok。
+
+#### Cloudflare Tunnel
+
+**终端 1** 启动 server。已启动可跳过。
+
+```powershell
+.\run-server.ps1
+```
+
+**终端 2** 运行 cloudflared。根据是否需要固定域名，选择快速隧道或命名隧道。
 
 ```powershell
 # A. 快速隧道（URL 随机，每次启动都变；适合测试）
-D:\tools\cloudflared.exe tunnel --url http://localhost:8444
+D:\tools\cloudflared.exe tunnel --url http://127.0.0.1:8444
 ```
-输出里有形如 `https://xxxx.trycloudflare.com` 的 URL，把它配到客户机
-`config.json` 的 `server_url`（路径加 `/ws`，例：
-`wss://xxxx.trycloudflare.com/ws`）。
+
+输出为 `https://xxxx.trycloudflare.com` 时，客户机填写 `wss://xxxx.trycloudflare.com/ws`。
 
 ```powershell
 # B. 命名隧道（固定域名；生产用，需要先在 cloudflare 配 tunnel）
@@ -147,11 +181,7 @@ D:\tools\cloudflared.exe tunnel route dns helper-ops helper.example.com
 D:\tools\cloudflared.exe tunnel run helper-ops
 ```
 
-注意：
-
-- `--url` 接的是 `ws_listen` 端口（默认 `127.0.0.1:8444`，**plain WS**），
-  cloudflared 不接受 `wss://` 作为 origin scheme。
-- `wss://` 端口（`:8443`）是给直连或自有反代用的，不走 cloudflared。
+命名隧道需将 `helper.example.com` 的源服务配置为 `http://127.0.0.1:8444`，客户机填写 `wss://helper.example.com/ws`。
 
 ## 配置 server.json
 
@@ -238,7 +268,7 @@ operator 本机的每个项目 workspace 里放一份
 | 资源 | 数量 | 说明 |
 |------|------|------|
 | server.exe | 1 | 一个进程接所有 helper |
-| cloudflared | 1 | 一个域名/URL 暴露 :8444 |
+| ngrok 或 cloudflared | 直连 0，穿透 1 | 多个 helper 共用一个公网域名，转发到本机 8444 |
 | tokens[] | N | 每个客户一条 |
 | helper.exe | N（每台客户机一个） | `client_id` 唯一 |
 | mcpstdio.exe | N（每个 opencode agent 一个） | `MCP_CLIENT_ID` 唯一 |
@@ -272,6 +302,10 @@ curl.exe -k -X POST -H "Content-Type: application/json" `
   -d '{"jsonrpc":"2.0","id":"1","method":"tools/call",
        "params":{"name":"status","client_id":"shanghai"}}'
 ```
+
+### 下载平台诊断包和附件原件
+
+通过 `platform_diagnostic_export` 按 `biz_id` 导出运行记录，或通过 `platform_artifact_download` 按 `artifact_key` 取附件原件。两项均使用 Helper 已配置的数据库和文件访问权限，调用时只需 ID。见[平台诊断包和附件下载](docs/platform_download.md)。
 
 ### 上传文件到客户机（jar / war / 新二进制）
 
@@ -322,8 +356,7 @@ go vet ./...
 - **`work dir not allowed`**：`exec.work_dir` 不在 `allowed_dirs` 白名单。
 - **`action is required` / `bad request`**：`bin\server.exe` 是旧的，
   重编一次。
-- **helper 连不上**：cloudflared 没起 / `server_url` 路径没带 `/ws` /
-  证书 `insecure_skip_verify` 没开。
+- **helper 连不上**：先核对 `server_url` 末尾的 `/ws`。内网直连检查 `8443` 是否可达、证书是否受信且匹配地址。公网穿透检查 ngrok 或 cloudflared 是否运行，公网域名是否正确，是否转发到本机 `8444`。
 - **`panic: concurrent write to websocket connection`（2026-11-09 核对）**：旧 helper 的心跳
   `WriteMessage(PingMessage)` 会与命令回包、工具列表等发送并发写同一连接，触发 gorilla/websocket
   的并发写入检查并使 helper 退出。数据库显示 connected 只说明连接器初始化成功，不排除此通信缺陷。

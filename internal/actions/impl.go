@@ -1545,6 +1545,7 @@ func writeAtomic(tmp, dst string, payload []byte, mode os.FileMode) error {
 // the credential, and Status.LastError tells you why a connector is
 // down without leaking anything.
 type ValidateData struct {
+	ArtifactUploadRoot  string                       `json:"artifact_upload_root,omitempty"`
 	LinuxReleaseProgram string                       `json:"linux_release_program,omitempty"`
 	Now                 time.Time                    `json:"now"`
 	ConfigLoadedAt      time.Time                    `json:"config_loaded_at"`
@@ -1607,6 +1608,7 @@ func (r *Registry) validateConfig(ctx context.Context) (json.RawMessage, error) 
 	}
 
 	data := ValidateData{
+		ArtifactUploadRoot:  r.cfg.ArtifactUploadRoot,
 		LinuxReleaseProgram: r.linuxReleaseProgram(),
 		Now:                 time.Now().UTC(),
 		ConfigLoadedAt:      r.cfg.LoadedAt.UTC(),

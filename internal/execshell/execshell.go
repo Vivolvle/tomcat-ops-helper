@@ -308,7 +308,7 @@ func (e *Executor) ExecSudo(ctx context.Context, argv []string, workDir, ticket,
 			return Result{}, err
 		}
 		defer clear(password)
-		return runSudo(ctx, name, args, dir, password)
+		return runSudo(ctx, name, args, dir, password, nil)
 	})
 }
 

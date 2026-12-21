@@ -53,6 +53,39 @@ func TestLoadHelper_OK(t *testing.T) {
 	}
 }
 
+func TestLoadHelper_ArtifactUploadRoot(t *testing.T) {
+	allowed := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		upload  string
+		wantErr bool
+	}{
+		{"inside allowed directory", filepath.Join(allowed, "upload"), false},
+		{"outside allowed directory", filepath.Join(t.TempDir(), "upload"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{
+				"server_url":"wss://ops.example.com/ws","token":"sample-local-token",
+				"tomcat_home":%[1]q,"jdk_home":%[1]q,"log_dir":%[1]q,
+				"allowed_dirs":[%[1]q],"artifact_upload_root":%[2]q
+			}`, allowed, tc.upload)
+			cfg, err := LoadHelper(writeTempConfig(t, body))
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "artifact_upload_root") {
+					t.Fatalf("expected validation for artifact_upload_root, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.ArtifactUploadRoot != tc.upload {
+					t.Fatalf("artifact_upload_root = %q, want %q", cfg.ArtifactUploadRoot, tc.upload)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadHelper_DurationStringAccepted(t *testing.T) {
 	body := `{
 		"server_url":"wss://x","token":"longenough",

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"syscall"
@@ -33,7 +34,7 @@ func (p *sudoPrompt) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func runSudo(ctx context.Context, name string, argv []string, workDir string, password []byte) (Result, error) {
+func runSudo(ctx context.Context, name string, argv []string, workDir string, password []byte, sink io.Writer) (Result, error) {
 	input, writer, err := os.Pipe()
 	if err != nil {
 		return Result{}, err
@@ -43,15 +44,20 @@ func runSudo(ctx context.Context, name string, argv []string, workDir string, pa
 	marker := "helper-sudo-" + rand.Text()
 	prompt := &sudoPrompt{marker: []byte(marker), password: password, input: writer}
 	var stdout bytes.Buffer
+	streaming := sink != nil
+	if !streaming {
+		sink = &stdout
+	}
 	args := append([]string{"-S", "-k", "-p", marker, "--"}, argv...)
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = workDir, input, &stdout, prompt
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = workDir, input, sink, prompt
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
-	result := Result{
-		Stdout: string(bytes.ReplaceAll(stdout.Bytes(), password, []byte("[redacted]"))),
-		Stderr: string(bytes.ReplaceAll(bytes.ReplaceAll(prompt.output.Bytes(), prompt.marker, nil), password, []byte("[redacted]"))),
+	var result Result
+	if !streaming {
+		result.Stdout = string(bytes.ReplaceAll(stdout.Bytes(), password, []byte("[redacted]")))
+		result.Stderr = string(bytes.ReplaceAll(bytes.ReplaceAll(prompt.output.Bytes(), prompt.marker, nil), password, []byte("[redacted]")))
 	}
 	if ctx.Err() != nil {
 		return result, ctx.Err()

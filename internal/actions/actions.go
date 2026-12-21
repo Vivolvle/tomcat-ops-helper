@@ -31,12 +31,13 @@ type Action interface {
 
 // Registry routes a command action string to its handler.
 type Registry struct {
-	cfg      *config.HelperConfig
-	executor *execshell.Executor
-	probe    Probe
-	uploads  *uploadRegistry
-	dbops    map[string]dbop.Op // keyed by tool name ("esb_db_operator", "erp_db_operator")
-	tasks    *taskRegistry      // long-running composite actions (deploy) for task_status polling
+	cfg       *config.HelperConfig
+	executor  *execshell.Executor
+	probe     Probe
+	uploads   *uploadRegistry
+	dbops     map[string]dbop.Op // keyed by tool name ("esb_db_operator", "erp_db_operator")
+	tasks     *taskRegistry      // long-running composite actions (deploy) for task_status polling
+	downloads platformDownloads
 
 	// reloadMu serializes reload_config runs so two concurrent reloads
 	// cannot interleave their cfg/dbops swaps.
@@ -147,6 +148,10 @@ func (r *Registry) Dispatch(ctx context.Context, name string, params json.RawMes
 		return r.formContent(ctx, params)
 	case "http_call":
 		return r.httpCall(ctx, params)
+	case "platform_diagnostic_export", "platform_artifact_download":
+		return r.startPlatformDownload(ctx, name, params)
+	case "platform_download_status", "platform_download_chunk", "platform_download_close":
+		return r.platformDownloadAction(name, params)
 	case "status":
 		return r.status(ctx)
 	case "list_logs":
