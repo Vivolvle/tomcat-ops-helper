@@ -19,7 +19,7 @@ One `server.exe` serves many helpers (each with a unique `client_id`); each agen
 **客户机器上的 helper.exe / helper-client 更新只能由 Liang 本人操作，agent 不得代为执行。**
 helper 承载当前 MCP 反向连接；替换或终止它会使 agent 与客户机器失去连接，不能依赖该连接完成自身升级及恢复。
 
-- Agent 负责本地修改、测试、构建，同步本机 `D:\tools\helper-client\` staging 并核对 SHA256；完成后提供产物路径、哈希及人工操作说明。
+- Agent 负责本地修改、测试、构建，同步本机 Windows 和 Linux 两个交付目录及模板包 并核对 SHA256；完成后提供产物路径、哈希及人工操作说明。
 - 禁止 agent 向客户机器上传 helper 二进制（包括 helper.exe、helper-gui.exe、helper.next.exe 及任何改名副本），或复制、覆盖、重命名客户机上的 helper 可执行文件。
 - 禁止 agent 停止、杀死、启动或重启客户机 helper/helper-client，也禁止写入、启动或调度自更新、替换、重启、回退脚本。不得通过 MCP exec、HTTP 上传接口、本地 shell、后台进程、计划任务或其他通道间接执行。
 - “修复问题”“完成部署流程”“按 problem.md 处理”等一般任务授权，不授权上述操作。即使 helper 暂时离线，也不得尝试自行恢复；等待用户本人操作。
@@ -94,7 +94,7 @@ go run ./cmd/gencert                   # one-time self-signed certs into certs/
 
 **Testability design:** every OS-touching surface is an interface so unit tests use fakes — `execshell.Runner` (tests use `fakeRunner`), `actions.Probe` (production `OSProbe` uses PowerShell; tests seed `fakeProbe`), and real gorilla/websocket against `httptest.Server`. `cmd/helper/dispatch_test.go` exercises real dispatch with `t.TempDir()`. Follow this pattern in new code.
 
-**Adding a helper tool:** implement the action as a method on `*Registry` in `internal/actions/`, add a `Registry.Dispatch` case in actions.go, add a `Tool` entry in tools.go (keep schemas flat — no `oneOf`/`anyOf`), test with fakeProbe/`t.TempDir()`/fakeRunner (pattern in `internal/actions/actions_test.go`), rebuild helper only, then hand it to Liang for manual customer-side replacement/restart so the server re-pulls its ToolList (`reload_config` re-pushes it on a live connection). Full deploy checklist below.
+**Adding a helper tool:** implement the action as a method on `*Registry` in `internal/actions/`, add a `Registry.Dispatch` case in actions.go, add a `Tool` entry in tools.go (keep schemas flat — no `oneOf`/`anyOf`), test with fakeProbe/`t.TempDir()`/fakeRunner (pattern in `internal/actions/actions_test.go`), run the dual-platform build below, then hand it to Liang for manual customer-side replacement/restart so the server re-pulls its ToolList (`reload_config` re-pushes it on a live connection). Full deploy checklist below.
 
 ## Runtime conventions
 
@@ -138,22 +138,18 @@ go run ./cmd/gencert                   # one-time self-signed certs into certs/
 - **`/mcp/call` semantics**: application errors (unknown tool, timeout, send failure) come back as JSON-RPC `error` envelopes with HTTP 200; only malformed frames get non-200. Clients must inspect `response.error`, not `response.status_code`.
 - Windows paths inside JSON tool args must use `\\` escaping.
 
-## Deploying a new helper.exe
+## Deploying a new Helper
 
 Whenever helper source changes (new tool, bug fix), follow this checklist with explicit ownership: agent handles local steps 1–2; Liang alone handles customer-side steps 3–4; agent performs read-only checks 5–6 after Liang confirms completion. Skipping steps leads to "I edited config.json but the new password doesn't work" ghost bugs.
 
-1. **Local build + test** — `go test -count=1 -timeout 60s ./...`, then `go build -ldflags="-s -w" -o bin/helper.exe ./cmd/helper`.
-2. **Sync operator staging dir (REQUIRED)** — `D:\tools\helper-client\` is the **only** staging entry point (the bundle lived in-repo as `out/helper-client` between 2026-10-01 and 2026-10-10, then moved back out — it carries real-token config.json and 14 MB exes that must never land in git history). It must always track the latest binary; a stale copy there has caused real "wrong binary on the customer box" bugs:
+1. **双平台构建与测试** — 在 Windows 项目根目录执行 `build.bat`。脚本构建 Windows Helper、GUI 和服务端，运行 Go 测试，交叉编译 Linux amd64 静态 Helper，再调用 deploy/package.ps1 打包和同步。每次 Helper 源码变更都要完成两个平台的交付。单独执行 go build 只生成本地制品。
 
-   ```powershell
-   Copy-Item -Force .\bin\helper.exe D:\tools\helper-client\helper.exe
-   Copy-Item -Force .\bin\helper-gui.exe D:\tools\helper-client\helper-gui.exe
-   $a = (Get-FileHash .\bin\helper.exe).Hash
-   $b = (Get-FileHash 'D:\tools\helper-client\helper.exe').Hash
-   if ($a -ne $b) { throw "staging helper.exe sha256 mismatch: $a vs $b" }
-   ```
+2. **双平台同步与核验** — 确认脚本成功结束，核对以下源文件与目标文件的 SHA256，并在交付说明中列出两边的路径和哈希。
 
-   The bundle README's tracked source is `deploy/helper-client-README.md` — edit that, then copy it to `D:\tools\helper-client\README.md`. When a config field changes for a deployment, edit `D:\tools\helper-client\config.json` there too (and after rollout, confirm with `validate_config` / `reload_config`).
+   - Windows x64 将 bin\helper.exe、bin\helper-gui.exe 同步到 D:\tools\helper-client\。
+   - Linux x86_64 将 bin\helper 同步到 D:\tools\helper-client-linux\helper，同时更新 Linux 启动脚本和发布说明。
+   - 将 dist\helper-windows-amd64.zip 和 dist\helper-linux-amd64.tar.gz 同步到 D:\tools\ 下的同名文件。模板包仅使用仓库示例配置。保留两个目录已有的 config.json，核对同步前后哈希。
+   - Windows 交付说明源文件为 deploy/helper-client-README.md。修改后手工同步至 D:\tools\helper-client\README.md，打包脚本会跳过已有的 Windows 说明文件。配置字段变化时按实际需要更新本机配置，现场更新后通过 validate_config 或 reload_config 验证。
 
 3. **Liang only — hand off to customer box** — Liang manually copies to `D:\bs-esb\helper-client\helper.exe` on the helper host. Same sha256 expected.
 4. **Liang only — restart helper** — Liang manually stops the running `helper.exe` (taskkill /F /IM helper.exe, or close the run-helper.ps1 console), then start `D:\bs-esb\helper-client\run-helper.ps1`.
@@ -180,7 +176,7 @@ If curl returns `bad request` / `action is required`, `bin\server.exe` is stale 
 
 ## `legacy-win2012` branch (frozen)
 
-One customer box (比硕) runs Windows Server 2012 R2, whose loader rejects Go 1.21+ binaries (ERROR_BAD_EXE_FORMAT). That branch builds helper with Go 1.20.14 by full path (`D:/Scoop/apps/go120/current/bin/go.exe build -ldflags="-s -w" -o bin/helper-2012r2.exe ./cmd/helper`), pins old deps in go.mod, and stages to `D:\tools\helper-client-2012r2\` as `helper-2012r2.exe`. **Not routinely maintained** — every other box runs master builds (staged in `D:\tools\helper-client\`). Merge from master only if that box needs a new feature (loop-var semantics revert to pre-1.22 there; re-audit if you add loops that spawn goroutines). Never cross-copy exes between the two staging folders.
+One customer box (比硕) runs Windows Server 2012 R2, whose loader rejects Go 1.21+ binaries (ERROR_BAD_EXE_FORMAT). That branch builds helper with Go 1.20.14 by full path (`D:/Scoop/apps/go120/current/bin/go.exe build -ldflags="-s -w" -o bin/helper-2012r2.exe ./cmd/helper`), pins old deps in go.mod, and stages to `D:\tools\helper-client-2012r2\` as `helper-2012r2.exe`. **Not routinely maintained** — every other box runs master builds (staged in the corresponding Windows or Linux directory). Merge from master only if that box needs a new feature (loop-var semantics revert to pre-1.22 there; re-audit if you add loops that spawn goroutines). Never cross-copy exes between the two staging folders.
 
 ## Common traps
 
