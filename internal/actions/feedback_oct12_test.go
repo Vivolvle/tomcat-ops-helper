@@ -48,7 +48,11 @@ func TestUploadGuideBridgeURL(t *testing.T) {
 		if d.ServerURL != "http://127.0.0.1:7777" {
 			t.Fatal(d.ServerURL)
 		}
-		if !strings.Contains(strings.Join(d.Steps, "\n"), `-F "sha256=$sha"`) {
+		guide := strings.Join(d.Steps, "\n")
+		if !strings.Contains(guide, "upload_id=$id") {
+			t.Fatal("missing upload ID")
+		}
+		if !strings.Contains(guide, `-F "sha256=$sha"`) {
 			t.Fatal("hash does not expand")
 		}
 	}

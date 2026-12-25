@@ -1684,7 +1684,7 @@ func (r *Registry) uploadGuide(params json.RawMessage) (json.RawMessage, error) 
 		"",
 		"3. The upload endpoint returns JSON with 'upload_id', 'bytes', 'duration_ms', and 'result' (containing sha256, verified, overwritten).",
 		"",
-		"IMPORTANT: This tool only provides instructions. You must use bash tool to execute the commands above.",
+		"Run these commands locally in PowerShell. Confirm the receipt upload_id matches $id.",
 	}
 
 	data := UploadGuideData{

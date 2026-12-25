@@ -217,12 +217,16 @@ func testUpload(t *testing.T, size int) {
 
 	// Response should reference the path and bytes.
 	var respJSON struct {
-		Result json.RawMessage `json:"result"`
-		Path   string          `json:"path"`
-		Bytes  int64           `json:"bytes"`
+		UploadID string          `json:"upload_id"`
+		Result   json.RawMessage `json:"result"`
+		Path     string          `json:"path"`
+		Bytes    int64           `json:"bytes"`
 	}
 	if err := json.Unmarshal(respBody, &respJSON); err != nil {
 		t.Fatalf("decode response: %v", err)
+	}
+	if respJSON.UploadID != id {
+		t.Fatalf("receipt ID = %q, want %q", respJSON.UploadID, id)
 	}
 	if !bytes.Equal(respJSON.Result, finalData) {
 		t.Fatalf("missing final helper response: %s", respJSON.Result)
