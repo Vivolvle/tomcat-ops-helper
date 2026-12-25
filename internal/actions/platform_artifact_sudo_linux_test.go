@@ -36,7 +36,7 @@ func TestUnreadableArtifactOffersScopedSudo(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := &dbop.FakeOp{QueryHandler: func(context.Context, string, int) (dbop.QueryResult, error) {
-		return dbop.QueryResult{Rows: [][]any{{key, "original.bin", "application/octet-stream", "1", "agent-artifact/202612/" + key + ".bin", "upload"}}}, nil
+		return dbop.QueryResult{Rows: [][]any{{key, "original.bin", "application/octet-stream", "1", "agent-artifact/202612/" + key + ".bin", "upload", "1"}}}, nil
 	}}
 	reg := NewRegistry(cfg, execshell.NewExecutor(cfg)).WithDB("esb_db_operator", db)
 	defer reg.ClosePlatformDownloads()
@@ -50,5 +50,22 @@ func TestUnreadableArtifactOffersScopedSudo(t *testing.T) {
 		if !strings.Contains(result.ReceiveHelp, part) {
 			t.Errorf("sudo_required receive_help is missing %q: %q", part, result.ReceiveHelp)
 		}
+	}
+}
+
+func TestListLogsPermissionGuidance(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires non-root")
+	}
+	cfg := mustCfg(t)
+	cfg.LogDir = filepath.Join(filepath.Dir(cfg.LogDir), "logs'2026")
+	if err := os.Mkdir(cfg.LogDir, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(cfg.LogDir, 0700)
+	reg := NewRegistry(cfg, execshell.NewExecutor(cfg))
+	raw, err := reg.Dispatch(context.Background(), "list_logs", mustMarshal(map[string]any{}))
+	if err != nil || !strings.Contains(string(raw), "EACCES") || !strings.Contains(string(raw), "invoke-sudo.ps1") || !strings.Contains(string(raw), "logs''2026") {
+		t.Fatalf("guidance: %s %v", raw, err)
 	}
 }

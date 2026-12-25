@@ -517,3 +517,13 @@ func TestExec_CallerDeadlineNotCappedByCommandTimeout(t *testing.T) {
 		t.Fatalf("short caller deadline should win, remaining=%s", remaining)
 	}
 }
+
+func TestChallengeRejectsMultilineBeforeIssuingTicket(t *testing.T) {
+	var e Executor
+	for _, bad := range []string{"private\nvalue", "private\rvalue", "private\x00value"} {
+		challenge, err := e.NewSudoChallenge([]string{"/bin/bash", "-ec", bad}, "")
+		if err == nil || challenge.Ticket != "" || !strings.Contains(err.Error(), "item 3") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("unexpected challenge result: %v", err)
+		}
+	}
+}

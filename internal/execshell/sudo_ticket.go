@@ -31,6 +31,9 @@ type sudoTickets struct {
 }
 
 func (e *Executor) NewSudoChallenge(argv []string, workDir string) (SudoChallenge, error) {
+	if err := validateSudoArgv(argv); err != nil {
+		return SudoChallenge{}, err
+	}
 	return e.newSudoChallenge(fmt.Sprintf("sudo %q", argv), workDir)
 }
 

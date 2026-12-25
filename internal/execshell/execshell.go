@@ -282,17 +282,14 @@ func (e *Executor) ExecSudo(ctx context.Context, argv []string, workDir, ticket,
 	if runtime.GOOS != "linux" {
 		return Result{}, fmt.Errorf("sudo_argv is available on Linux")
 	}
-	if len(argv) == 0 || strings.TrimSpace(argv[0]) != argv[0] || argv[0] == "" || strings.HasPrefix(argv[0], "-") {
-		return Result{}, fmt.Errorf("sudo_argv requires an executable followed by separate arguments")
+	if err := validateSudoArgv(argv); err != nil {
+		return Result{}, err
 	}
 	if pattern, blocked := IsBlacklisted(strings.Join(argv, " ")); blocked {
 		e.audit(fmt.Sprintf("sudo %q", argv), workDir, Result{ExitCode: -1}, 0, "blacklisted: "+pattern)
 		return Result{}, fmt.Errorf("%w (matched %s)", ErrBlacklisted, pattern)
 	}
 	for _, arg := range argv {
-		if strings.ContainsAny(arg, "\x00\r\n") {
-			return Result{}, fmt.Errorf("sudo_argv arguments cannot contain NUL or newlines")
-		}
 		path := arg
 		if strings.HasPrefix(arg, "-") {
 			_, path, _ = strings.Cut(arg, "=")
@@ -424,4 +421,16 @@ func splitCommand(cmd string) (string, []string) {
 		return "cmd", []string{"/C", "chcp 65001 >nul && " + cmd}
 	}
 	return "sh", []string{"-c", cmd}
+}
+
+func validateSudoArgv(argv []string) error {
+	for i, arg := range argv {
+		if strings.ContainsAny(arg, "\x00\r\n") {
+			return fmt.Errorf("sudo_argv item %d contains NUL or newline; use one line per argument, e.g. /bin/bash -ec 'cmd1 && cmd2'", i+1)
+		}
+	}
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) != argv[0] || argv[0] == "" || strings.HasPrefix(argv[0], "-") {
+		return fmt.Errorf("sudo_argv requires an executable followed by separate arguments")
+	}
+	return nil
 }

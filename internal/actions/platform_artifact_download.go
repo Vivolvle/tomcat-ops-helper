@@ -26,14 +26,14 @@ func (r *Registry) stagePlatformArtifact(ctx context.Context, op dbop.Op, upload
 	if !platformArtifactKey.MatchString(key) {
 		return nil, result, fmt.Errorf("platform attachment: invalid artifact_key")
 	}
-	rows, err := op.Query(ctx, "SELECT artifact_key,name,content_type,size_bytes,storage_key,producer_tool FROM agent_artifact"+
-		" WHERE artifact_key='"+key+"' AND expires_at>CURRENT_TIMESTAMP AND kind IN ('FILE','IMAGE')"+
+	rows, err := op.Query(ctx, "SELECT artifact_key,name,content_type,size_bytes,storage_key,producer_tool,CASE WHEN expires_at>CURRENT_TIMESTAMP THEN 1 WHEN expires_at<=CURRENT_TIMESTAMP THEN 0 ELSE -1 END FROM agent_artifact"+
+		" WHERE artifact_key='"+key+"' AND kind IN ('FILE','IMAGE')"+
 		" AND source_key IS NULL AND (producer_tool IS NULL OR producer_tool NOT LIKE 'workspace.chat.snapshot.%')", 2)
 	if err != nil {
 		return nil, result, fmt.Errorf("platform attachment: cannot query the platform attachment index")
 	}
-	if rows.Truncated || len(rows.Rows) != 1 || len(rows.Rows[0]) != 6 {
-		return nil, result, fmt.Errorf("platform attachment: original unavailable or expired")
+	if rows.Truncated || len(rows.Rows) != 1 || len(rows.Rows[0]) != 7 {
+		return nil, result, fmt.Errorf("platform attachment: original unavailable")
 	}
 	row := rows.Rows[0]
 	recordKey, _ := row[0].(string)
@@ -41,6 +41,13 @@ func (r *Registry) stagePlatformArtifact(ctx context.Context, op dbop.Op, upload
 	if recordKey != key || !platformArtifactStorageKey.MatchString(storageKey) ||
 		strings.TrimSuffix(path.Base(storageKey), path.Ext(storageKey)) != key {
 		return nil, result, fmt.Errorf("platform attachment: invalid original storage key")
+	}
+	switch fmt.Sprint(row[6]) {
+	case "0":
+		return nil, result, fmt.Errorf("platform attachment: original expired")
+	case "1":
+	default:
+		return nil, result, fmt.Errorf("platform attachment: original unavailable")
 	}
 	sizeText, _ := row[3].(string)
 	size, err := strconv.ParseInt(sizeText, 10, 64)
@@ -59,6 +66,12 @@ func (r *Registry) stagePlatformArtifact(ctx context.Context, op dbop.Op, upload
 			return nil, platformDownloadResult{
 				Status: "sudo_required", ReceiveHelp: platformDownloadSudoHelp, SudoChallenge: &challenge,
 			}, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, result, fmt.Errorf("platform attachment: original file missing")
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return nil, result, fmt.Errorf("platform attachment: read permission denied")
 		}
 		if err != nil {
 			return nil, result, err

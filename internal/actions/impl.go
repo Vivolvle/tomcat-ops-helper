@@ -132,6 +132,14 @@ func (r *Registry) listLogs(params json.RawMessage) (json.RawMessage, error) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if runtime.GOOS == "linux" && errors.Is(err, os.ErrPermission) {
+			result := map[string]string{"status": "permission_denied", "reason": "EACCES", "dir": dir, "next_step": "Without sudo authorization, request directory read and traverse permissions."}
+			if r.executor != nil {
+				quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+				result["sudo_example"] = fmt.Sprintf("With existing sudo authorization, run locally in PowerShell 7: .\\deploy\\invoke-sudo.ps1 -ClientId %s -Command @('ls','-la','--',%s) -CredentialFile '<local-file>' -CredentialKey '<env-key>' (omit -CredentialKey for labeled passwords).", quote(r.cfg.ClientID), quote(dir))
+			}
+			return json.Marshal(result)
+		}
 		return nil, fmt.Errorf("list_logs: %w", err)
 	}
 	files := make([]LogFile, 0, len(entries))
@@ -1668,11 +1676,11 @@ func (r *Registry) uploadGuide(params json.RawMessage) (json.RawMessage, error) 
 	}
 
 	steps := []string{
-		"1. Use bash tool to compute SHA256 hash:",
+		"1. In PowerShell generate an ID and compute SHA256:", "   $id = [guid]::NewGuid().ToString('N')", "   $id",
 		fmt.Sprintf("   $sha = (Get-FileHash '%s' -Algorithm SHA256).Hash.ToLower()", source),
 		"",
-		"2. Use bash tool to upload via curl:",
-		fmt.Sprintf("   curl.exe -k -X POST %s %s/upload", curlFlags, serverURL),
+		"2. Upload using curl. In another terminal query GET " + serverURL + "/upload/<id>/progress. Use the destination only after verified=true.",
+		fmt.Sprintf("   curl.exe -k -X POST %s %s/upload?upload_id=$id", curlFlags, serverURL),
 		"",
 		"3. The upload endpoint returns JSON with 'upload_id', 'bytes', 'duration_ms', and 'result' (containing sha256, verified, overwritten).",
 		"",

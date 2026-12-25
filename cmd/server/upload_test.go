@@ -144,11 +144,22 @@ func testUpload(t *testing.T, size int) {
 		t.Fatalf("close mw: %v", err)
 	}
 
-	resp, err := http.Post(srv.URL+"/upload", mw.FormDataContentType(), &form)
+	id := protocol.NewID()
+	resp, err := http.Post(srv.URL+"/upload?upload_id="+id, mw.FormDataContentType(), &form)
 	if err != nil {
 		t.Fatalf("post upload: %v", err)
 	}
 	defer resp.Body.Close()
+	progress := httptest.NewRecorder()
+	relay.handleUploadProgress(progress, httptest.NewRequest("GET", "/upload/"+id+"/progress", nil))
+	var state struct {
+		Verified bool
+		Path     string
+		Written  int64 `json:"written_bytes"`
+	}
+	if err := json.Unmarshal(progress.Body.Bytes(), &state); err != nil || !state.Verified || state.Path != "Y" || state.Written != int64(len(body)) {
+		t.Fatalf("unexpected progress: %s", progress.Body.String())
+	}
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("upload status = %d, body=%s", resp.StatusCode, respBody)

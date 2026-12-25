@@ -97,7 +97,7 @@ func coreTools() []Tool {
 		},
 		{
 			Name:        "list_logs",
-			Description: "List entries in log_dir (or a directory under allowed_dirs) with name, type (file|dir), size and modification time, newest first. Subdirectories are included with type dir — use them to descend into nested directories.",
+			Description: "List entries in log_dir (or a directory under allowed_dirs) with name, type (file|dir), size and modification time, newest first. Linux permission_denied returns directory access guidance. Subdirectories are included with type dir — use them to descend into nested directories.",
 			InputSchema: listLogsSchema,
 		},
 		{
@@ -340,7 +340,7 @@ var execStepsSchema = json.RawMessage(`{
 
 var sudoChallengeTool = Tool{
 	Name:        "sudo_challenge",
-	Description: "Create a Linux-only one-use sudo authentication challenge for one command and work_dir. Returns ticket and base64 DER public_key_spki. Use it from operator-side code that reads credentials locally and encrypts them with RSA-OAEP SHA-256 (empty label). Submit ciphertext with exec. The ticket expires in two minutes.",
+	Description: "Create a Linux-only one-use sudo authentication challenge for one command and work_dir. Each argument must be a single line. Returns ticket and base64 DER public_key_spki. Use it from operator-side code that reads credentials locally and encrypts them with RSA-OAEP SHA-256 (empty label). Submit ciphertext with exec. The ticket expires in two minutes.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{"sudo_argv":{"type":"array","minItems":1,"items":{"type":"string"}},"work_dir":{"type":"string"}},"required":["sudo_argv"],"additionalProperties":false}`),
 }
 

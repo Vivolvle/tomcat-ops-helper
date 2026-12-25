@@ -22,7 +22,7 @@ const (
 	platformDownloadTTL   = 15 * time.Minute
 
 	platformDownloadReadyHelp = `For ready downloads, run locally in PowerShell 7 from the Helper Client repository: .\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -Handle '<handle>' -OutputPath '<local-output-path>'.`
-	platformDownloadSudoHelp  = `For sudo_required, run locally in PowerShell 7 from the Helper Client repository: .\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -ArtifactKey '<original-artifact-key>' -SudoCredentialFile '<local-credential-file>' -OutputPath '<local-output-path>'. Omit -Handle. By default the script reads a labeled password entry. Add -LastLine if the password is the last nonempty line. The script reads and encrypts the credential locally for a fresh single-use ticket. Keep the credential out of MCP arguments and chat.`
+	platformDownloadSudoHelp  = `For sudo_required, run locally in PowerShell 7 from the Helper Client repository: .\deploy\receive-platform-download.ps1 -ClientId '<helper-id>' -ArtifactKey '<original-artifact-key>' -SudoCredentialFile '<local-credential-file>' -OutputPath '<local-output-path>'. Omit -Handle. By default the script reads a labeled password entry. For .env use -CredentialKey KEY. Add -LastLine if the password is the last nonempty line. The script reads and encrypts the credential locally for a fresh single-use ticket. Keep the credential out of MCP arguments and chat.`
 )
 
 var (

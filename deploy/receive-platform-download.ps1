@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory, ParameterSetName='Handle')][string]$Handle,
     [Parameter(Mandatory, ParameterSetName='Artifact')][string]$ArtifactKey,
     [Parameter(ParameterSetName='Artifact')][string]$SudoCredentialFile,
+    [Parameter(ParameterSetName='Artifact')][string]$CredentialKey,
     [Parameter(ParameterSetName='Artifact')][switch]$LastLine,
     [Parameter(Mandatory)][string]$OutputPath,
     [ValidateRange(1,65535)][int]$BridgePort = 7777,
@@ -45,7 +46,7 @@ do {
         $authorization = @{
             artifact_key = $ArtifactKey
             sudo_ticket = $status.sudo_challenge.ticket
-            sudo_ciphertext = Get-EncryptedSudoCredential -CredentialFile $SudoCredentialFile -PublicKey $status.sudo_challenge.public_key_spki -LastLine:$LastLine
+            sudo_ciphertext = Get-EncryptedSudoCredential -CredentialFile $SudoCredentialFile -PublicKey $status.sudo_challenge.public_key_spki -CredentialKey $CredentialKey -LastLine:$LastLine
         }
         Invoke-DownloadAction 'platform_download_close' @{ handle = $Handle } | Out-Null
         $job = Invoke-DownloadAction 'platform_artifact_download' $authorization

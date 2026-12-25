@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$ClientId,
     [Parameter(Mandatory)][string[]]$Command,
     [Parameter(Mandatory)][string]$CredentialFile,
+    [string]$CredentialKey,
     [switch]$LastLine,
     [string]$WorkDir,
     [ValidateRange(1,240)][int]$Timeout = 60,
@@ -28,6 +29,6 @@ if ($WorkDir) { $arguments.work_dir = $WorkDir }
 $challenge = Invoke-HelperTool -Name 'sudo_challenge' -Arguments $arguments
 
 $arguments.sudo_ticket = $challenge.ticket
-$arguments.sudo_ciphertext = Get-EncryptedSudoCredential -CredentialFile $CredentialFile -PublicKey $challenge.public_key_spki -LastLine:$LastLine
+$arguments.sudo_ciphertext = Get-EncryptedSudoCredential -CredentialFile $CredentialFile -PublicKey $challenge.public_key_spki -CredentialKey $CredentialKey -LastLine:$LastLine
 $arguments.timeout = $Timeout
 Invoke-HelperTool -Name 'exec' -Arguments $arguments

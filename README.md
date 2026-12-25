@@ -115,6 +115,8 @@ Linux 专项测试可在 Linux 环境用 `go test ./internal/actions -run TestLi
 
 ### Linux sudo 认证
 
+两个操作端脚本均支持 -CredentialKey WM_LINUX_SUDO_PASSWORD 读取本地 .env 的唯一非空键，区分大小写，支持成对引号。-LastLine 仅用于独立密码行。sudo 参数须逐项单行传入，申请票据时即校验。Linux list_logs 返回 permission_denied 时，已有授权可按 sudo_example 列目录，否则需申请目录读取和遍历权限。
+
 需要以现场账号现有的 sudo 权限执行单条命令时，通过 MCP 请求 `sudo_challenge`：
 
 ```json
@@ -364,6 +366,8 @@ curl.exe -k -X POST `
   -F "overwrite=true" `
   http://127.0.0.1:7777/upload
 ```
+
+上传前在 PowerShell 生成并记录 $id = [guid]::NewGuid().ToString("N")，将上传地址改为 "http://127.0.0.1:7777/upload?upload_id=$id"。另开终端查询 GET /upload/<id>/progress。服务端解析完表单后开始记录 Helper 已接收字节，完成或失败后保留 15 分钟。仅在 verified=true 后使用目标文件。传入 sha256 才会比对源文件哈希。
 
 服务端把文件切成 64 KB 一片，走 `upload_file` 命令推到 helper，
 最后一片做 sha256 校验再原子改名。

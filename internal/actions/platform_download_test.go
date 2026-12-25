@@ -86,8 +86,8 @@ func TestPlatformArtifactDownloadByKey(t *testing.T) {
 		{name: "input", producer: "upload", source: "input", writeFile: true, storageKey: storage},
 		{name: "delivery", producer: "sandbox.deliver_artifact.work", source: "delivery", writeFile: true, storageKey: storage},
 		{name: "unknown", producer: "other-tool", source: "unknown", writeFile: true, storageKey: storage},
-		{name: "expired", failure: "unavailable or expired"},
-		{name: "missing", storageKey: storage, failure: "missing or unreadable"},
+		{name: "expired", storageKey: storage, failure: "original expired"},
+		{name: "missing", storageKey: storage, failure: "original file missing"},
 		{name: "wrong size", writeFile: true, shortFile: true, storageKey: storage, failure: "size differs"},
 		{name: "unrelated storage key", storageKey: "agent-artifact/202612/a_1111111111111111.bin", failure: "invalid original storage key"},
 	} {
@@ -107,14 +107,14 @@ func TestPlatformArtifactDownloadByKey(t *testing.T) {
 				}
 			}
 			db := &dbop.FakeOp{QueryHandler: func(_ context.Context, sql string, _ int) (dbop.QueryResult, error) {
-				if !strings.Contains(sql, "artifact_key='"+key+"' AND expires_at>CURRENT_TIMESTAMP") {
+				if !strings.Contains(sql, "artifact_key='"+key+"' AND kind") {
 					t.Errorf("unscoped artifact query: %s", sql)
 				}
 				if tc.storageKey == "" {
 					return dbop.QueryResult{}, nil
 				}
 				return dbop.QueryResult{Rows: [][]any{
-					{key, "原件.bin", "application/octet-stream", strconv.Itoa(len(original)), tc.storageKey, tc.producer},
+					{key, "原件.bin", "application/octet-stream", strconv.Itoa(len(original)), tc.storageKey, tc.producer, map[bool]string{true: "0", false: "1"}[tc.name == "expired"]},
 				}}, nil
 			}}
 			reg := NewRegistry(&config.HelperConfig{ArtifactUploadRoot: root, AllowedDirs: []string{root}}, nil).

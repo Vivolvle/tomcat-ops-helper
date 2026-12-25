@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -145,6 +146,8 @@ func fatal(err error) {
 
 // uploadProgressInfo tracks the progress of an in-flight upload.
 type uploadProgressInfo struct {
+	Status       string
+	Failure      string
 	TotalBytes   int64
 	WrittenBytes int64
 	Path         string
@@ -598,14 +601,14 @@ func (r *relay) handleCommand(w http.ResponseWriter, req *http.Request) {
 	select {
 	case res := <-resCh:
 		r.audit(map[string]any{
-			"event":     "result",
-			"client_id": c.ID,
-			"action":    body.Action,
-			"id":        id,
-			"success":   res.Success,
-			"took_ms":   res.TookMs,
+			"event":       "result",
+			"client_id":   c.ID,
+			"action":      body.Action,
+			"id":          id,
+			"success":     res.Success,
+			"took_ms":     res.TookMs,
 			"duration_ms": time.Since(started).Milliseconds(),
-			"ts":        time.Now().UTC().Format(time.RFC3339Nano),
+			"ts":          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 		writeJSON(w, http.StatusOK, res)
 	case <-timer.C:
@@ -724,7 +727,13 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	uploadID := protocol.NewID()
+	uploadID := req.URL.Query().Get("upload_id")
+	if uploadID == "" {
+		uploadID = protocol.NewID()
+	} else if _, err := hex.DecodeString(uploadID); len(uploadID) != 32 || err != nil {
+		http.Error(w, "upload_id must be 32 hex digits", http.StatusBadRequest)
+		return
+	}
 	started := time.Now()
 	r.audit(map[string]any{
 		"event":     "upload_start",
@@ -739,7 +748,13 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 	// Get total file size for progress reporting.
 	totalBytes := fileHeader.Size
 	r.uploadProgressMu.Lock()
+	if _, exists := r.uploadProgress[uploadID]; exists {
+		r.uploadProgressMu.Unlock()
+		http.Error(w, "upload_id already used", http.StatusConflict)
+		return
+	}
 	r.uploadProgress[uploadID] = &uploadProgressInfo{
+		Status:       "uploading",
 		TotalBytes:   totalBytes,
 		WrittenBytes: 0,
 		Path:         path,
@@ -748,12 +763,27 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		LastUpdate:   started,
 	}
 	r.uploadProgressMu.Unlock()
+	failure := "upload interrupted"
+	fail := func(message string, code int) {
+		failure = message
+		http.Error(w, message, code)
+	}
 	defer func() {
 		r.uploadProgressMu.Lock()
-		delete(r.uploadProgress, uploadID)
+		info := r.uploadProgress[uploadID]
+		info.LastUpdate = time.Now()
+		info.Failure = failure
+		info.Status = "failed"
+		if failure == "" {
+			info.Status = "verified"
+		}
 		r.uploadProgressMu.Unlock()
+		time.AfterFunc(15*time.Minute, func() {
+			r.uploadProgressMu.Lock()
+			delete(r.uploadProgress, uploadID)
+			r.uploadProgressMu.Unlock()
+		})
 	}()
-
 	// Stream chunks sequentially: send one Command, wait for its Result,
 	// then send the next. Pipelining could speed this up significantly
 	// but complicates failure handling — start simple.
@@ -777,7 +807,7 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 			cancelParams, _ := json.Marshal(map[string]any{"upload_id": uploadID})
 			cancelCmd := protocol.Command{ID: protocol.NewID(), Action: "cancel_upload", Params: cancelParams}
 			_ = client.Send(req.Context(), cancelCmd)
-			http.Error(w, fmt.Sprintf("upload stalled: no progress for %s at offset %d/%d", time.Since(lastProgressTime).Round(time.Second), offset, totalBytes), http.StatusGatewayTimeout)
+			fail(fmt.Sprintf("upload stalled: no progress for %s at offset %d/%d", time.Since(lastProgressTime).Round(time.Second), offset, totalBytes), http.StatusGatewayTimeout)
 			return
 		}
 		n, readErr := io.ReadFull(fileHdr, buf)
@@ -785,7 +815,7 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		// so the helper verifies and renames its temporary file.
 		isLast := offset+int64(n) == totalBytes
 		if readErr != nil && !(isLast && readErr == io.ErrUnexpectedEOF) {
-			http.Error(w, "read upload: "+readErr.Error(), http.StatusBadRequest)
+			fail("read upload: "+readErr.Error(), http.StatusBadRequest)
 			return
 		}
 		chunk := make([]byte, n)
@@ -793,13 +823,13 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		b64 := base64.StdEncoding.EncodeToString(chunk)
 
 		params, _ := json.Marshal(map[string]any{
-			"path":             path,
-			"upload_id":        uploadID,
-			"chunk":            b64,
-			"chunk_offset":     offset,
-			"chunk_done":       isLast,
-			"expected_sha256":  sha,
-			"overwrite":        overwrite,
+			"path":            path,
+			"upload_id":       uploadID,
+			"chunk":           b64,
+			"chunk_offset":    offset,
+			"chunk_done":      isLast,
+			"expected_sha256": sha,
+			"overwrite":       overwrite,
 		})
 
 		id := protocol.NewID()
@@ -822,7 +852,7 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 				"ts":        time.Now().UTC().Format(time.RFC3339Nano),
 			})
 			r.unregister(client)
-			http.Error(w, "send failed: "+err.Error(), http.StatusBadGateway)
+			fail("send failed: "+err.Error(), http.StatusBadGateway)
 			return
 		}
 
@@ -846,13 +876,26 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 				cancelParams, _ := json.Marshal(map[string]any{"upload_id": uploadID})
 				cancelCmd := protocol.Command{ID: protocol.NewID(), Action: "cancel_upload", Params: cancelParams}
 				_ = client.Send(req.Context(), cancelCmd)
-				http.Error(w, "upload chunk failed: "+res.Error, http.StatusBadGateway)
+				fail("upload chunk failed: "+res.Error, http.StatusBadGateway)
 				return
 			}
 			if isLast {
 				if len(res.Data) == 0 || string(res.Data) == "null" {
-					http.Error(w, "upload missing final helper result; verify destination before retrying", http.StatusBadGateway)
+					fail("upload missing final helper result; verify destination before retrying", http.StatusBadGateway)
 					return
+				}
+				var receipt struct {
+					Path     string
+					Verified bool `json:"verified"`
+				}
+				if json.Unmarshal(res.Data, &receipt) != nil || !receipt.Verified {
+					fail("upload not verified; check destination before retrying", http.StatusBadGateway)
+					return
+				}
+				if receipt.Path != "" {
+					r.uploadProgressMu.Lock()
+					r.uploadProgress[uploadID].Path = receipt.Path
+					r.uploadProgressMu.Unlock()
 				}
 				final = res
 			}
@@ -871,7 +914,7 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 			cancelParams, _ := json.Marshal(map[string]any{"upload_id": uploadID})
 			cancelCmd := protocol.Command{ID: protocol.NewID(), Action: "cancel_upload", Params: cancelParams}
 			_ = client.Send(req.Context(), cancelCmd)
-			http.Error(w, fmt.Sprintf("timeout after %s on chunk at offset %d", timeout, offset), http.StatusGatewayTimeout)
+			fail(fmt.Sprintf("timeout after %s on chunk at offset %d", timeout, offset), http.StatusGatewayTimeout)
 			return
 		}
 
@@ -904,6 +947,7 @@ func (r *relay) handleUpload(w http.ResponseWriter, req *http.Request) {
 		"duration_ms": time.Since(started).Milliseconds(),
 		"ts":          time.Now().UTC().Format(time.RFC3339Nano),
 	})
+	failure = ""
 	writeJSON(w, http.StatusOK, map[string]any{
 		"upload_id":   uploadID,
 		"path":        path,
@@ -929,10 +973,14 @@ func (r *relay) handleUploadProgress(w http.ResponseWriter, req *http.Request) {
 	}
 
 	r.uploadProgressMu.Lock()
-	info, ok := r.uploadProgress[id]
+	var info uploadProgressInfo
+	entry, ok := r.uploadProgress[id]
+	if ok {
+		info = *entry
+	}
 	r.uploadProgressMu.Unlock()
 	if !ok {
-		http.Error(w, "upload not found or completed", http.StatusNotFound)
+		http.Error(w, "upload not found or expired", http.StatusNotFound)
 		return
 	}
 
@@ -941,15 +989,18 @@ func (r *relay) handleUploadProgress(w http.ResponseWriter, req *http.Request) {
 		percent = float64(info.WrittenBytes) / float64(info.TotalBytes) * 100
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"upload_id":      id,
-		"path":           info.Path,
-		"client_id":      info.ClientID,
-		"total_bytes":    info.TotalBytes,
-		"written_bytes":  info.WrittenBytes,
-		"percent":        percent,
-		"started_at":     info.StartedAt.UTC().Format(time.RFC3339Nano),
-		"last_update":    info.LastUpdate.UTC().Format(time.RFC3339Nano),
-		"elapsed_ms":     time.Since(info.StartedAt).Milliseconds(),
+		"status":        info.Status,
+		"verified":      info.Status == "verified",
+		"error":         info.Failure,
+		"upload_id":     id,
+		"path":          info.Path,
+		"client_id":     info.ClientID,
+		"total_bytes":   info.TotalBytes,
+		"written_bytes": info.WrittenBytes,
+		"percent":       percent,
+		"started_at":    info.StartedAt.UTC().Format(time.RFC3339Nano),
+		"last_update":   info.LastUpdate.UTC().Format(time.RFC3339Nano),
+		"elapsed_ms":    info.LastUpdate.Sub(info.StartedAt).Milliseconds(),
 	})
 }
 
